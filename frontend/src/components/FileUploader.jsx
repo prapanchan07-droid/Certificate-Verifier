@@ -59,6 +59,7 @@ function networkErrorResult() {
 }
 
 export default function FileUploader({ setResults, setLoading }) {
+  const [docType, setDocType] = useState("sslc");
   const [preview, setPreview] = useState(null);
   const [fileName, setFileName] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -72,7 +73,7 @@ export default function FileUploader({ setResults, setLoading }) {
     };
   }, [preview]);
 
-  const processFile = async (file) => {
+  const processFile = async (file, currentDocType = docType) => {
     if (!file) return;
     setValidationError(null);
 
@@ -100,7 +101,8 @@ export default function FileUploader({ setResults, setLoading }) {
     if (inputRef.current) inputRef.current.value = "";
 
     try {
-      const data = await verifyCertificate(file);
+      const data = await verifyCertificate(file, currentDocType);
+      data.doc_type_used = currentDocType.toUpperCase();
       setResults(data);
     } catch {
       setResults(networkErrorResult());
@@ -122,6 +124,37 @@ export default function FileUploader({ setResults, setLoading }) {
         We'll check it against the issuing board's record and scan for signs of
         tampering.
       </p>
+
+      {/* Document Type Selector */}
+      <div className="mb-4">
+        <label className="block text-xs uppercase tracking-wider text-ink-soft mb-2 font-mono">
+          Certificate Type
+        </label>
+        <div className="grid grid-cols-2 gap-2 bg-paper/60 p-1 border border-paper-line rounded-sm">
+          <button
+            type="button"
+            onClick={() => setDocType("sslc")}
+            className={`py-1.5 px-3 text-xs font-medium rounded-sm transition-all ${
+              docType === "sslc"
+                ? "bg-steel text-white shadow-xs font-bold"
+                : "text-ink-soft hover:text-ink hover:bg-white/50"
+            }`}
+          >
+            10th SSLC
+          </button>
+          <button
+            type="button"
+            onClick={() => setDocType("hsc")}
+            className={`py-1.5 px-3 text-xs font-medium rounded-sm transition-all ${
+              docType === "hsc"
+                ? "bg-steel text-white shadow-xs font-bold"
+                : "text-ink-soft hover:text-ink hover:bg-white/50"
+            }`}
+          >
+            12th HSC
+          </button>
+        </div>
+      </div>
 
       <label
         onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}

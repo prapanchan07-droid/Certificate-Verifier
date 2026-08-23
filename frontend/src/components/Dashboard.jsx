@@ -196,8 +196,18 @@ export default function Dashboard({ results, loading }) {
         flex items-center gap-6 flex-wrap">
         <VerdictStamp verdict={final_decision} confidence={confidence_score} />
         <div className="flex-1 min-w-[180px]">
-          <p className="text-xs uppercase tracking-widest text-ink-soft mb-1">Result</p>
-          <p className="font-display text-2xl text-ink mb-2">{verdictMessage}</p>
+          <div className="flex items-center justify-between gap-2 mb-1">
+            <p className="text-xs uppercase tracking-widest text-ink-soft">Result</p>
+            {results.doc_type_used && (
+              <span className="text-xs font-mono px-2 py-0.5 rounded-sm bg-steel/10 text-steel font-medium">
+                {results.doc_type_used} Certificate
+              </span>
+            )}
+          </div>
+          <p className="font-display text-2xl text-ink mb-1">{verdictMessage}</p>
+          {results.decision_reason && (
+            <p className="text-xs text-ink-soft font-medium mb-2">{results.decision_reason}</p>
+          )}
           <p className="text-sm text-ink-soft">
             Confidence:{" "}
             <span className="font-mono text-ink">{confidence_score}%</span>
@@ -210,6 +220,23 @@ export default function Dashboard({ results, loading }) {
           )}
         </div>
       </div>
+
+      {/* Decision Engine Breakdown */}
+      {results.decision_explanation && results.decision_explanation.length > 0 && (
+        <div className="bg-white/60 border border-paper-line rounded-sm p-6">
+          <h3 className="font-display text-base text-ink border-b border-paper-line pb-2 mb-3">
+            Decision Engine — Key Signals
+          </h3>
+          <ul className="space-y-2">
+            {results.decision_explanation.map((item, idx) => (
+              <li key={idx} className="flex items-start gap-2.5 text-sm text-ink">
+                <span className="text-steel font-bold mt-0.5">•</span>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Official record checks */}
       <div className="bg-white/60 border border-paper-line rounded-sm p-6">

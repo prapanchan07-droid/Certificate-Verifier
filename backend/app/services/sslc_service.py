@@ -95,30 +95,39 @@ class SSLCVerificationService(BaseVerificationService):
             print(ml_block)
             print("=" * 60)
 
-            decision = self.decision_engine.evaluate(
-                qr_result=qr_results,
-                comparison=comparison,
-                ai_score=ai_score,
-                tamper_score=tamper_score,
-                cnn_probability=ml_block["cnn_tamper_prob"],
-                rf_result={
-                    "confidence": ml_block["rf_probability"]
-                }
-            )
+            decision = None
+            if ml_block:
+                decision = self.decision_engine.evaluate(
+                    qr_result=qr_results,
+                    comparison=comparison,
+                    ai_score=ai_score,
+                    tamper_score=tamper_score,
+                    cnn_probability=ml_block["cnn_tamper_prob"],
+                    rf_result={
+                        "confidence": ml_block["rf_probability"]
+                    }
+                )
 
-            final_verdict = decision["decision"]
-            confidence = decision["confidence"]
+                final_verdict = decision["decision"]
+                confidence = decision["confidence"]
 
-            print("=" * 60)
-            print("DECISION ENGINE OUTPUT")
-            print(decision)
-            print("=" * 60)
+                print("=" * 60)
+                print("DECISION ENGINE OUTPUT")
+                print(decision)
+                print("=" * 60)
 
-            return self.build_response(
+            response = self.build_response(
                 final_verdict, confidence, ai_score, tamper_score,
                 ocr_results, display_metadata, qr_results, official_data,
                 comparison, official_unavailable, ml_block,
             )
+
+            if decision:
+                response["decision_reason"] = decision["reason"]
+                response["decision_explanation"] = decision["explanation"]
+                response["decision_details"] = decision["details"]
+
+            return response
 
         except HTTPException:
             raise
