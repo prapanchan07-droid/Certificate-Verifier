@@ -1,4 +1,5 @@
 venv/
+venv311/
 .venv/
 node_modules/
 __pycache__/
