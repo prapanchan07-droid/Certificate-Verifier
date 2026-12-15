@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from app.core.report_generator import generate_pdf_report
-from app.routers.academic import router as academic_router
+from app.routers.academic import router as academic_router, sslc_service
 
 app = FastAPI(
     title="CertifyX - Certificate Verification API",
@@ -29,7 +29,7 @@ async def health():
         "service": "CertifyX",
         "document_supported": ["SSLC"],
         "version": "2.0",
-        "sslc_ml_available": academic_router.sslc_service.ml_verifier.available,
+        "sslc_ml_available": sslc_service.ml_verifier.available,
     }
 
 @app.post("/api/report")

@@ -1,5 +1,5 @@
 """
-Evaluate cnn_tamper_model.pt broken down by tamper_type, using labels.csv.
+Evaluate cnn_tamper_model.pt broken down by tamper_type, using labels_merged.csv.
 
 This tells us WHERE the model's accuracy ceiling is coming from: if
 visual tamper types (splice, font_mismatch, misalignment) score high
@@ -8,14 +8,11 @@ confirms the CNN is working as well as it can -- those two types need
 to be caught by OCR/portal-verification instead, not the CNN.
 
 Usage:
-    python eval_by_tamper_type.py --data dataset --labels labels.csv --model cnn_tamper_model.pt
+    python eval_by_tamper_type.py --data dataset --labels labels_merged.csv --model cnn_tamper_model.pt
 
 Expects:
     - dataset/genuine/*.jpg, dataset/tampered/*.jpg  (same folder used for training)
-    - labels.csv with columns: filename,label,tamper_type,...
-      (merge your hsc_dataset/labels.csv + marksheet_dataset/labels.csv into
-       one file first if you haven't already -- just concatenate them, the
-       header only needs to appear once)
+    - labels_merged.csv with one header and rows matching the dataset files.
 
 Requires: torch, torchvision, pandas  (pip install pandas --break-system-packages)
 """
