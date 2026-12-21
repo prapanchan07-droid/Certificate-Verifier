@@ -1,23 +1,15 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef } from "react";
 import { motion } from "framer-motion";
-import { verifyCertificate } from "../lib/api";
-
-const ACCEPTED_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "application/pdf",
-];
-const MAX_SIZE_MB = 20;
+import { MAX_SIZE_MB } from "../hooks/useVerificationWorkbench";
 
 function UploadIcon() {
   return (
-    <svg width="28" height="28" viewBox="0 0 24 24" fill="none"
-      className="text-ink-soft/70" aria-hidden="true">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none"
+      className="text-ink-muted" aria-hidden="true">
       <path d="M12 16V4M12 4l-4 4M12 4l4 4" stroke="currentColor"
-        strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+        strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"
-        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
   );
 }
@@ -27,189 +19,184 @@ function PdfIcon() {
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
       className="text-ink-soft shrink-0" aria-hidden="true">
       <path d="M5 3h9l5 5v13a1 1 0 01-1 1H5a1 1 0 01-1-1V4a1 1 0 011-1z"
-        stroke="currentColor" strokeWidth="1.3" />
-      <path d="M14 3v5h5" stroke="currentColor" strokeWidth="1.3" />
+        stroke="currentColor" strokeWidth="1.5" />
+      <path d="M14 3v5h5" stroke="currentColor" strokeWidth="1.5" />
     </svg>
   );
 }
 
-function networkErrorResult() {
-  return {
-    final_decision: "ERROR",
-    confidence_score: 0,
-    ai_match_score: 0,
-    tamper_probability: 0,
-    extracted_metadata: {
-      candidate_name: null,
-      roll_no: null,
-      reg_no: null,
-      total_marks: null,
-      institution: null,
-      error:
-        "Couldn't reach the verification server. Check your connection and try again.",
-    },
-    qr_verification: {
-      status: "NOT_FOUND",
-      is_secure: false,
-      data: null,
-      domain: null,
-      domain_authenticity: false,
-    },
-  };
+function ArrowRightIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M5 12h14M13 6l6 6-6 6"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
-export default function FileUploader({ setResults, setLoading }) {
-  const [docType, setDocType] = useState("sslc");
-  const [preview, setPreview] = useState(null);
-  const [fileName, setFileName] = useState(null);
+export default function FileUploader({
+  docType,
+  setDocType,
+  stagedFile,
+  validationError,
+  onSelectFile,
+  onRerun,
+  onReset,
+  onCancel,
+  isBusy,
+}) {
   const [isDragging, setIsDragging] = useState(false);
-  const [validationError, setValidationError] = useState(null);
   const inputRef = useRef(null);
 
-  // Revoke previous object URL when preview changes
-  useEffect(() => {
-    return () => {
-      if (preview) URL.revokeObjectURL(preview);
-    };
-  }, [preview]);
-
-  const processFile = async (file, currentDocType = docType) => {
+  const handleFilePick = (file) => {
     if (!file) return;
-    setValidationError(null);
-
-    if (!ACCEPTED_TYPES.includes(file.type)) {
-      setValidationError("Please upload a JPG, PNG, or PDF file.");
-      return;
-    }
-    if (file.size > MAX_SIZE_MB * 1024 * 1024) {
-      setValidationError(`That file is larger than ${MAX_SIZE_MB} MB. Try a smaller scan.`);
-      return;
-    }
-
-    // Revoke old preview before creating a new one
-    if (preview) URL.revokeObjectURL(preview);
-
-    const newPreview =
-      file.type !== "application/pdf" ? URL.createObjectURL(file) : null;
-
-    setFileName(file.name);
-    setPreview(newPreview);
-    setResults(null);
-    setLoading(true);
-
-    // Reset input so the same file can be re-uploaded
     if (inputRef.current) inputRef.current.value = "";
-
-    try {
-      const data = await verifyCertificate(file, currentDocType);
-      data.doc_type_used = currentDocType.toUpperCase();
-      setResults(data);
-    } catch {
-      setResults(networkErrorResult());
-    } finally {
-      setLoading(false);
-    }
+    onSelectFile(file);
   };
 
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
-    processFile(e.dataTransfer.files[0]);
+    handleFilePick(e.dataTransfer.files[0]);
   };
 
   return (
-    <div className="bg-white/60 border border-paper-line rounded-sm p-6 shadow-sm">
-      <h2 className="font-display text-lg text-ink mb-1">Upload a certificate</h2>
-      <p className="text-sm text-ink-soft mb-4">
-        We'll check it against the issuing board's record and scan for signs of
-        tampering.
+    <div className="bg-white border border-line rounded-lg p-5 shadow-xs">
+      <h2 className="font-display text-base font-semibold text-ink">
+        Upload certificate
+      </h2>
+      <p className="text-xs text-ink-soft mt-1 mb-4">
+        Choose certificate type and upload an image or PDF.
       </p>
 
-      {/* Document Type Selector */}
-      <div className="mb-4">
-        <label className="block text-xs uppercase tracking-wider text-ink-soft mb-2 font-mono">
-          Certificate Type
-        </label>
-        <div className="grid grid-cols-2 gap-2 bg-paper/60 p-1 border border-paper-line rounded-sm">
-          <button
-            type="button"
-            onClick={() => setDocType("sslc")}
-            className={`py-1.5 px-3 text-xs font-medium rounded-sm transition-all ${
-              docType === "sslc"
-                ? "bg-steel text-white shadow-xs font-bold"
-                : "text-ink-soft hover:text-ink hover:bg-white/50"
-            }`}
-          >
-            10th SSLC
-          </button>
-          <button
-            type="button"
-            onClick={() => setDocType("hsc")}
-            className={`py-1.5 px-3 text-xs font-medium rounded-sm transition-all ${
-              docType === "hsc"
-                ? "bg-steel text-white shadow-xs font-bold"
-                : "text-ink-soft hover:text-ink hover:bg-white/50"
-            }`}
-          >
-            12th HSC
-          </button>
-        </div>
+      {/* Segmented Certificate Type Buttons */}
+      <div
+        role="group"
+        aria-label="Certificate type"
+        className="grid grid-cols-2 gap-1.5 bg-surface p-1 border border-line rounded-md mb-4"
+      >
+        <button
+          type="button"
+          onClick={() => setDocType("sslc")}
+          className={`cursor-pointer py-2 px-3 text-xs font-semibold rounded-sm transition-colors ${
+            docType === "sslc"
+              ? "bg-ink text-white shadow-xs"
+              : "text-ink-soft hover:text-ink hover:bg-white"
+          }`}
+        >
+          10th SSLC
+        </button>
+        <button
+          type="button"
+          onClick={() => setDocType("hsc")}
+          className={`cursor-pointer py-2 px-3 text-xs font-semibold rounded-sm transition-colors ${
+            docType === "hsc"
+              ? "bg-ink text-white shadow-xs"
+              : "text-ink-soft hover:text-ink hover:bg-white"
+          }`}
+        >
+          12th HSC
+        </button>
       </div>
 
       <label
         onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={handleDrop}
-        className={`flex flex-col items-center justify-center gap-2 h-44
-          border-2 border-dashed rounded-sm cursor-pointer transition-colors
+        className={`flex flex-col items-center justify-center gap-2 h-40
+          border-2 border-dashed rounded-md cursor-pointer transition-colors px-4 text-center
           ${isDragging
-            ? "border-steel bg-steel/5"
-            : "border-paper-line hover:border-steel/60"
+            ? "border-accent bg-accent/5"
+            : "border-line bg-surface/60 hover:border-accent/60 hover:bg-surface"
           }`}
       >
         <UploadIcon />
-        <span className="text-sm text-ink-soft text-center px-4">
-          Drag a certificate here, or{" "}
-          <span className="text-steel underline">browse your files</span>
+        <span className="text-sm text-ink-soft">
+          Drop certificate here, or{" "}
+          <span className="text-accent font-semibold underline underline-offset-2">
+            browse files
+          </span>
         </span>
-        <span className="text-xs text-ink-soft/70">
-          JPG, PNG, or PDF · up to {MAX_SIZE_MB} MB
+        <span className="text-xs text-ink-muted">
+          JPG, PNG, WebP, or PDF · max {MAX_SIZE_MB} MB
         </span>
         <input
           ref={inputRef}
           type="file"
           className="hidden"
-          onChange={(e) => processFile(e.target.files[0])}
+          onChange={(e) => handleFilePick(e.target.files[0])}
           accept="image/jpeg,image/png,image/webp,application/pdf"
         />
       </label>
 
       {validationError && (
-        <p className="mt-3 text-sm text-seal" role="alert">
+        <p className="mt-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2" role="alert">
           {validationError}
         </p>
       )}
 
-      {fileName && !validationError && (
+      {stagedFile && !validationError && (
         <motion.div
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="mt-4 pt-4 border-t border-paper-line"
+          className="mt-4 pt-4 border-t border-line space-y-3"
         >
-          <p className="text-xs text-ink-soft mb-2">Document received</p>
-          {preview ? (
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="text-ink font-medium truncate">{stagedFile.name}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono text-ink-muted">
+                {(stagedFile.size / (1024 * 1024)).toFixed(2)} MB
+              </span>
+              <button
+                type="button"
+                onClick={onReset}
+                className="cursor-pointer px-2 py-1 text-[11px] font-medium rounded border border-line bg-white text-ink-soft hover:text-ink hover:bg-surface transition-colors"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+
+          {stagedFile.previewUrl ? (
             <img
-              src={preview}
-              alt={`Preview of ${fileName}`}
-              className="w-full rounded-sm border border-paper-line"
+              src={stagedFile.previewUrl}
+              alt={`Preview of ${stagedFile.name}`}
+              className="w-full max-h-56 object-contain bg-surface rounded-md border border-line"
             />
           ) : (
-            <div className="flex items-center gap-2 text-sm text-ink bg-paper
-              rounded-sm border border-paper-line px-3 py-2">
+            <div className="flex items-center gap-2 text-xs font-medium text-ink bg-surface rounded-md border border-line px-3 py-2.5 break-all">
               <PdfIcon />
-              {fileName}
+              {stagedFile.name}
             </div>
           )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onRerun()}
+              disabled={isBusy}
+              className="cursor-pointer flex-1 py-2.5 px-4 text-xs font-semibold rounded-md bg-accent hover:bg-accent-hover text-white inline-flex items-center justify-center gap-2 shadow-xs disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            >
+              <span>
+                {isBusy ? "Verifying…" : `Verify Certificate (${docType.toUpperCase()})`}
+              </span>
+              {!isBusy && <ArrowRightIcon />}
+            </button>
+            {isBusy && (
+              <button
+                type="button"
+                onClick={() => onCancel("Cancelled by user")}
+                className="cursor-pointer py-2.5 px-3 text-xs font-semibold rounded-md border border-red-200 bg-white text-red-700 hover:bg-red-50 transition-colors"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </motion.div>
       )}
     </div>

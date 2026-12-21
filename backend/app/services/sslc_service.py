@@ -10,6 +10,7 @@ ML_ENGINE_PATH = os.path.join(CURRENT_DIR, "..", "..", "ml_engine")
 sys.path.insert(0, ML_ENGINE_PATH)
 
 from ml_verifier import MLVerifier
+from explanation_engine import explain_verdict_template
 
 
 class SSLCVerificationService(BaseVerificationService):
@@ -74,7 +75,12 @@ class SSLCVerificationService(BaseVerificationService):
 
             if official_unavailable:
                 final_verdict = "UNVERIFIED"
-            elif official_score >= 0.80 and qr_authentic:
+            elif (
+                comparison
+                and comparison.get("score") == 100
+                and qr_authentic
+                and qr_results.get("is_secure", False)
+            ):
                 final_verdict = "GENUINE"
             elif confidence < 50:
                 final_verdict = "FAKE"
@@ -105,7 +111,8 @@ class SSLCVerificationService(BaseVerificationService):
                     cnn_probability=ml_block["cnn_tamper_prob"],
                     rf_result={
                         "confidence": ml_block["rf_probability"]
-                    }
+                    },
+                    official_unavailable=official_unavailable,
                 )
 
                 final_verdict = decision["decision"]
@@ -115,6 +122,40 @@ class SSLCVerificationService(BaseVerificationService):
                 print("DECISION ENGINE OUTPUT")
                 print(decision)
                 print("=" * 60)
+
+            if official_unavailable:
+                final_verdict = "UNVERIFIED"
+            if ml_block:
+                ml_block["verdict"] = final_verdict
+                ml_block["confidence"] = confidence
+
+                official_match = (
+                    not official_unavailable
+                    and bool(qr_authentic)
+                    and bool(qr_results.get("is_secure", False))
+                    and bool(comparison)
+                    and comparison.get("score") == 100
+                )
+                override_was_applied = (
+                    official_match
+                    and final_verdict == "GENUINE"
+                    and ml_block.get("raw_verdict") in ("FAKE", "SUSPICIOUS")
+                )
+                if not override_was_applied:
+                    ml_block.pop("override_applied", None)
+
+                checks = comparison.get("checks", {}) if isinstance(comparison, dict) else {}
+                if not isinstance(checks, dict):
+                    checks = {}
+                explanation = explain_verdict_template(
+                    verdict=final_verdict,
+                    checks=checks,
+                    qr_authentic=bool(qr_authentic and qr_results.get("is_secure", False)),
+                    tamper_score=tamper_score,
+                    top_factors=ml_block.get("top_factors", []),
+                )
+                ml_block["explanation"] = explanation["explanation"]
+                ml_block["explanation_source"] = explanation["source"]
 
             response = self.build_response(
                 final_verdict, confidence, ai_score, tamper_score,

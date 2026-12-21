@@ -1,18 +1,18 @@
-function ScanBar({ label, caption, value, color }) {
-  const pct = Math.round(value * 100);
+function ScanBar({ label, value, color }) {
+  const numeric = Number.isFinite(Number(value)) ? Number(value) : 0;
+  const pct = Math.min(100, Math.max(0, Math.round(numeric * 100)));
   return (
     <div>
-      <div className="flex justify-between items-baseline text-xs mb-1">
+      <div className="flex justify-between items-baseline text-xs mb-1.5">
         <span className="text-ink-soft">{label}</span>
-        <span className="font-mono text-ink">{pct}%</span>
+        <span className="font-mono font-medium text-ink">{pct}%</span>
       </div>
-      <div className="h-1.5 bg-paper-line/50 rounded-full overflow-hidden">
+      <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
         <div
           className="h-full rounded-full transition-all duration-700 ease-out"
           style={{ width: `${pct}%`, backgroundColor: color }}
         />
       </div>
-      <p className="text-[11px] text-ink-soft/70 mt-1">{caption}</p>
     </div>
   );
 }
@@ -24,35 +24,17 @@ export default function VerificationMetrics({ results }) {
   const rfProb = ml_verification?.rf_probability ?? decision_details?.rf_confidence;
 
   return (
-    <div className="bg-white/60 border border-paper-line rounded-sm p-6 space-y-5">
-      <h3 className="font-display text-base text-ink">Document scan &amp; AI metrics</h3>
-      <ScanBar
-        label="Layout match"
-        caption="How closely the layout matches the official template"
-        value={ai_match_score}
-        color="#2E5677"
-      />
-      <ScanBar
-        label="Signs of tampering"
-        caption="Likelihood the document has been altered"
-        value={tamper_probability}
-        color="#8C3A2E"
-      />
+    <div className="bg-white border border-line rounded-lg p-5 space-y-4">
+      <h3 className="font-display text-sm font-semibold text-ink">
+        Scan &amp; AI metrics
+      </h3>
+      <ScanBar label="Layout match" value={ai_match_score} color="#1A5CFF" />
+      <ScanBar label="Tamper likelihood" value={tamper_probability} color="#DC2626" />
       {cnnProb !== undefined && cnnProb !== null && (
-        <ScanBar
-          label="CNN Tamper Prob"
-          caption="Convolutional neural network forgery detector"
-          value={cnnProb}
-          color="#A87C2A"
-        />
+        <ScanBar label="CNN forgery score" value={cnnProb} color="#D97706" />
       )}
       {rfProb !== undefined && rfProb !== null && (
-        <ScanBar
-          label="Random Forest Model"
-          caption="Tabular model confidence score"
-          value={rfProb}
-          color="#2F6B4F"
-        />
+        <ScanBar label="Model confidence" value={rfProb} color="#059669" />
       )}
     </div>
   );

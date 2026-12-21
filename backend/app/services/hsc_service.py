@@ -47,7 +47,11 @@ class HSCVerificationService(BaseVerificationService):
             if comparison:
                 score = comparison.get("score", 0)
 
-                if score >= 95:
+                if (
+                    score == 100
+                    and qr_results.get("domain_authenticity", False)
+                    and qr_results.get("is_secure", False)
+                ):
                     formula_verdict = "GENUINE"
                     formula_confidence = 95
 
@@ -90,10 +94,16 @@ class HSCVerificationService(BaseVerificationService):
                     rf_result={
                         "confidence": ml_block["rf_probability"]
                     },
+                    official_unavailable=official_unavailable,
                 )
 
                 final_verdict = decision["decision"]
                 confidence = decision["confidence"]
+
+            if official_unavailable:
+                final_verdict = "UNVERIFIED"
+            if ml_block:
+                ml_block["verdict"] = final_verdict
 
             display_metadata = self.build_display_metadata(
                 official_data,

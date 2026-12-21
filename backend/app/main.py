@@ -4,6 +4,7 @@ from fastapi.responses import StreamingResponse
 
 from app.core.report_generator import generate_pdf_report
 from app.routers.academic import router as academic_router, sslc_service
+from app.routers.simulation import router as simulation_router
 
 app = FastAPI(
     title="CertifyX - Certificate Verification API",
@@ -11,6 +12,7 @@ app = FastAPI(
 )
 
 app.include_router(academic_router)
+app.include_router(simulation_router)
 
 ALLOWED_ORIGINS = ["*"]
 

@@ -57,7 +57,7 @@ def _template_explanation(verdict: str, checks: dict, qr_authentic: bool,
         parts.append("the image showed an elevated tamper score")
 
     body = "; ".join(parts) if parts else "insufficient signal was available to compare"
-    return f"Result: {verdict}. {body.capitalize()}."
+    return f"Result: {verdict}. {body[0].upper() + body[1:]}."
 
 
 def explain_verdict(
@@ -129,3 +129,19 @@ on the decision):
         print("Gemini explanation failed, using template fallback:", e)
 
     return {"explanation": fallback, "source": "template"}
+
+
+def explain_verdict_template(
+    verdict: str,
+    checks: dict,
+    qr_authentic: bool,
+    tamper_score: float,
+    top_factors: list,
+) -> dict:
+    """Build a deterministic explanation for use after a final policy override."""
+    return {
+        "explanation": _template_explanation(
+            verdict, checks, qr_authentic, tamper_score, top_factors
+        ),
+        "source": "template",
+    }
