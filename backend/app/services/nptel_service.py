@@ -30,6 +30,7 @@ from app.services.base_verification import BaseVerificationService
 _FOOTER_REGION = (0.84, 1.0)
 _LOOKUP_TIMEOUT = (3, 8)
 _MAX_PORTAL_BYTES = 8 * 1024 * 1024
+_clean = nptel_parser._clean_line
 _PORTAL_HOSTS = ("nptel.ac.in", "archive.nptel.ac.in")  # archive.* is also covered as a subdomain
 _IFRAME_RE = re.compile(rb"<iframe\b[^>]*?\bsrc\s*=\s*[\"']([^\"']+)[\"']", re.I)
 _REDIRECT_STATUSES = (301, 302, 307, 308)
@@ -99,6 +100,9 @@ def decide(qr: Dict[str, Any], fields: Dict[str, Any], checks: Dict[str, Optiona
                                    for n in official.get("notes", []))
                                | set(k.replace("_match", "").replace("_", " ") for k in unread)))]
     notes = notes + hint
+    if official.get("recovered"):
+        notes = notes + ["%s was re-read from its own band of the image and matches the portal."
+                         % ", ".join(r.replace("_", " ") for r in official["recovered"]).capitalize()]
 
     if official.get("matched") and qr_auth and qr_https:
         if failed:
@@ -303,13 +307,39 @@ class NPTELVerificationService(BaseVerificationService):
             print("NPTEL PDF render failed:", type(e).__name__)
             return None, "unavailable"
 
-    def lookup_official(self, qr: Dict[str, Any], uploaded: Dict[str, Any]) -> Dict[str, Any]:
+    def _retry_awardee_name(self, img, portal_name: str) -> Optional[str]:
+        """Targeted re-read of the awardee band (between "awarded to" and "for
+        successfully completing") for when the full-page pass lost the name line,
+        which Tesseract does when it merges the page's columns. Only a candidate
+        that matches the portal's name is returned, so noise cannot become a name."""
+        try:
+            gray = cv2.cvtColor(self.ocr_engine._normalize_size(img), cv2.COLOR_BGR2GRAY)
+            height, width = gray.shape
+            words = self.ocr_engine.locate_words(gray, ("awarded", "successfully"))
+            if "awarded" in words and "successfully" in words and words["successfully"][0] > words["awarded"][0]:
+                top = words["awarded"][0] + words["awarded"][1] - 4
+                bottom = words["successfully"][0] + 4
+            else:  # anchors not found: the usual position of the name line
+                top, bottom = int(height * 0.20), int(height * 0.36)
+            if bottom - top < 20:
+                return None
+            band = gray[max(0, top):min(height, bottom), int(width * 0.18):int(width * 0.82)]
+            for psm in (11, 4, 6, 7):  # sparse text first: it ignores the surrounding scripts
+                for line in self.ocr_engine.read_crop(band, psm).splitlines():
+                    candidate = nptel_parser._plausible_name(_clean(line))
+                    if candidate and nptel_parser.name_match(candidate, portal_name)[0]:
+                        return candidate
+        except Exception as e:
+            print("NPTEL awardee retry failed:", type(e).__name__)
+        return None
+
+    def lookup_official(self, qr: Dict[str, Any], uploaded: Dict[str, Any], image=None) -> Dict[str, Any]:
         """Opt-in (NPTEL_OFFICIAL_LOOKUP=yes). Downloads the PDF behind the QR
         link and compares it with what was read from the upload. `source` is
         pdf_text, pdf_ocr, unavailable or blocked. Never raises. The portal's
         real responses have not been tested live."""
         out: Dict[str, Any] = {"attempted": False, "source": "unavailable", "compared": False,
-                               "matched": False, "score": 0, "checks": {}, "core_mismatch": [], "notes": [],
+                               "matched": False, "score": 0, "checks": {}, "core_mismatch": [], "notes": [], "recovered": [],
                                "portal_fields": None, "error": None}
         if not self.lookup_enabled():
             out["error"] = "NPTEL portal lookup is not enabled."
@@ -327,8 +357,14 @@ class NPTELVerificationService(BaseVerificationService):
         if portal is None:
             out["error"] = "Could not read the portal PDF."
             return out
+        recovered: List[str] = []
+        if image is not None and not uploaded.get("candidate_name") and portal.get("candidate_name"):
+            name = self._retry_awardee_name(image, portal["candidate_name"])
+            if name:
+                uploaded["candidate_name"] = name
+                recovered.append("candidate_name")
         cmp = nptel_parser.compare_with_portal(uploaded, portal)
-        out.update(source=source, compared=True, score=cmp["score"], checks=cmp["checks"],
+        out.update(recovered=recovered, source=source, compared=True, score=cmp["score"], checks=cmp["checks"],
                    core_mismatch=cmp["core_mismatch"], notes=cmp["notes"], portal_fields=portal,
                    matched=bool(cmp["core_match"] and not cmp["any_mismatch"]))
         return out
@@ -356,7 +392,7 @@ class NPTELVerificationService(BaseVerificationService):
             looks_like_nptel = fields.pop("_looks_like_nptel")
 
             checks = nptel_parser.check_fields(fields, qr_results.get("data"))
-            official = self.lookup_official(qr_results, fields)
+            official = self.lookup_official(qr_results, fields, img)
             verdict, confidence, reason, explanation = decide(
                 qr_results, fields, checks, official, looks_like_nptel)
 
@@ -390,7 +426,7 @@ class NPTELVerificationService(BaseVerificationService):
                 "official_comparison": {
                     "source": official["source"], "score": official["score"],
                     "checks": official["checks"], "core_mismatch": official["core_mismatch"],
-                    "notes": official["notes"],
+                    "notes": official["notes"], "recovered": official["recovered"],
                     "portal_fields": portal_view, "error": official["error"],
                 },
                 "tamper_analysis": "not_available",

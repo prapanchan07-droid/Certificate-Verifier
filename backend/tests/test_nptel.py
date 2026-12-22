@@ -967,6 +967,118 @@ class NoisyOcrDecisionTests(unittest.TestCase):
                                                                                course_title=self.BLOB))
         self.assertEqual(res["final_decision"], "FAKE")
 
+OCR_NAME_LINE_LOST = """oy ~=
+<<} NPTEL ONLINE CERTIFICATION oe
+NE J = (Funded by the MoE, Govt. of India) Skill India
+This certificate is awarded to :
+A . IS for successfully completing the course So) 4
+Education for Sustainable Development :
+with a consolidated score of 76 %
+Online Assignments | 25/25 | Proctored Exam | 51/75
+Total number of candidates certified in this course: 21132
+Jan-Apr 2026 Prof. Haimanti Banerji
+(12 week course) IT Kharagpur
+"""
+
+
+class AwardeeBandRetryTests(unittest.TestCase):
+    """Full-page Tesseract sometimes merges columns and never emits the name line."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.service = NPTELVerificationService()
+
+    def retry(self, band_text, portal_name="ASHA R K", words=None, calls=None):
+        img = np.full((900, 1300, 3), 255, np.uint8)
+        words = words if words is not None else {"awarded": (200, 30), "successfully": (330, 40)}
+        crops = []
+
+        def read_crop(gray, psm):
+            crops.append((gray.shape, psm))
+            return band_text
+
+        with patch.object(self.service.ocr_engine, "locate_words", return_value=words), \
+                patch.object(self.service.ocr_engine, "read_crop", side_effect=read_crop):
+            out = self.service._retry_awardee_name(img, portal_name)
+        if calls is not None:
+            calls.extend(crops)
+        return out
+
+    def test_the_full_page_text_really_loses_the_name_but_keeps_the_rest(self):
+        f = n.parse(OCR_NAME_LINE_LOST, "Roll No: NPTEL26HS58S1067500154")
+        self.assertIsNone(f["candidate_name"])  # root cause: not in the OCR text at all
+        self.assertEqual(f["course_title"], "Education for Sustainable Development")
+        self.assertEqual((f["total_marks"], f["roll_no"]), (76, "NPTEL26HS58S1067500154"))
+
+    def test_name_is_recovered_from_the_band_and_noise_lines_are_ignored(self):
+        crops = []
+        out = self.retry("we ay ee ee eer ee eee oe\n\nASHA R K\n", calls=crops)
+        self.assertEqual(out, "ASHA R K")
+        shape, psm = crops[0]
+        self.assertEqual(psm, 11)
+        self.assertLess(shape[0], 200)  # only the strip between the two anchor lines
+        self.assertLess(shape[1], 1300)  # medal and photo columns are cropped out
+
+    def test_only_a_candidate_matching_the_portal_is_accepted(self):
+        for text in ("ARJUN MEHTA", "FR", "la", "EDUCATION FOR SUSTAINABLE DEVELOPMENT", "", "ASHA R K LF9X"):
+            self.assertIsNone(self.retry(text), text)
+
+    def test_noisy_tail_on_the_band_is_still_matched_by_the_comparison_rules(self):
+        self.assertEqual(self.retry("ASHA R K LF"), "ASHA R K LF")
+
+    def test_missing_anchors_fall_back_to_the_usual_band(self):
+        crops = []
+        self.assertEqual(self.retry("ASHA R K", words={}, calls=crops), "ASHA R K")
+        self.assertGreater(crops[0][0][0], 100)
+
+    def test_ocr_failure_returns_none(self):
+        with patch.object(self.service.ocr_engine, "locate_words", side_effect=RuntimeError("boom")):
+            self.assertIsNone(self.service._retry_awardee_name(np.full((100, 100, 3), 255, np.uint8), "X Y Z"))
+
+
+class AwardeeRetryInVerifyTests(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: setattr(cls, "service", NPTELVerificationService()))
+    run_verify = ServiceTests.run_verify
+    run_with_portal = ServiceTests.run_with_portal
+    URL = "https://nptel.ac.in/noc/E_Certificate/NPTEL26CS89S45530184503226620"
+
+    def portal(self):
+        return dict(n.parse(BARE_PDF, BARE_PDF), institution=None)
+
+    def uploaded(self, **over):
+        return dict(self.portal(), institution="Indian Institute of Technology Madras", **over)
+
+    def test_recovered_name_completes_the_match_and_is_reported(self):
+        with patch.object(self.service, "_retry_awardee_name", return_value="VIDUSHA L S") as retry:
+            res, _ = self.run_with_portal(self.portal(), url=self.URL, uploaded=self.uploaded(candidate_name=None))
+        retry.assert_called_once()
+        self.assertEqual(retry.call_args.args[1], "VIDUSHA L S")
+        self.assertEqual(res["final_decision"], "GENUINE")
+        comp = res["nptel_verification"]["official_comparison"]
+        self.assertEqual(comp["recovered"], ["candidate_name"])
+        self.assertTrue(comp["checks"]["candidate_name_match"])
+        self.assertEqual(res["extracted_metadata"]["candidate_name"], "VIDUSHA L S")
+        self.assertTrue(any("re-read" in line for line in res["decision_explanation"]))
+
+    def test_failed_retry_keeps_the_verdict_unverified(self):
+        with patch.object(self.service, "_retry_awardee_name", return_value=None):
+            res, _ = self.run_with_portal(self.portal(), url=self.URL, uploaded=self.uploaded(candidate_name=None))
+        self.assertEqual(res["final_decision"], "UNVERIFIED")
+        self.assertEqual(res["nptel_verification"]["official_comparison"]["recovered"], [])
+
+    def test_retry_only_runs_when_the_name_is_missing_and_the_portal_has_one(self):
+        with patch.object(self.service, "_retry_awardee_name") as retry:
+            self.run_with_portal(self.portal(), url=self.URL, uploaded=self.uploaded())
+            self.run_with_portal(dict(self.portal(), candidate_name=None), url=self.URL,
+                                 uploaded=self.uploaded(candidate_name=None))
+        retry.assert_not_called()
+
+    def test_retry_cannot_rescue_a_roll_or_score_mismatch(self):
+        with patch.object(self.service, "_retry_awardee_name", return_value="VIDUSHA L S"):
+            res, _ = self.run_with_portal(self.portal(), url=self.URL,
+                                          uploaded=self.uploaded(candidate_name=None, total_marks=60))
+        self.assertEqual(res["final_decision"], "SUSPICIOUS")
+
 
 if __name__ == "__main__":
     unittest.main()
