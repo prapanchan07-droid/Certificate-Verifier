@@ -9,6 +9,7 @@ from fastapi import HTTPException, UploadFile
 from fastapi.testclient import TestClient
 from reportlab.platypus import Paragraph as ReportLabParagraph
 
+from app.core.auth import CurrentUser, require_user
 from app.core.report_generator import generate_pdf_report
 from app.main import app
 from app.routers.simulation import simulation_service
@@ -30,6 +31,14 @@ class SimulationRouteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = TestClient(app)
+        app.dependency_overrides[require_user] = lambda: CurrentUser("u-1", None, "user")
+        cls.history = patch("app.routers.simulation.record_verification")
+        cls.history.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.history.stop()
+        app.dependency_overrides.pop(require_user, None)
 
     def setUp(self):
         simulation_service._sessions.clear()

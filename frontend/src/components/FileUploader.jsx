@@ -78,30 +78,23 @@ export default function FileUploader({
       <div
         role="group"
         aria-label="Certificate type"
-        className="grid grid-cols-2 gap-1.5 bg-surface p-1 border border-line rounded-md mb-4"
+        className="grid grid-cols-3 gap-1.5 bg-surface p-1 border border-line rounded-md mb-4"
       >
-        <button
-          type="button"
-          onClick={() => setDocType("sslc")}
-          className={`cursor-pointer py-2 px-3 text-xs font-semibold rounded-sm transition-colors ${
-            docType === "sslc"
-              ? "bg-ink text-white shadow-xs"
-              : "text-ink-soft hover:text-ink hover:bg-white"
-          }`}
-        >
-          10th SSLC
-        </button>
-        <button
-          type="button"
-          onClick={() => setDocType("hsc")}
-          className={`cursor-pointer py-2 px-3 text-xs font-semibold rounded-sm transition-colors ${
-            docType === "hsc"
-              ? "bg-ink text-white shadow-xs"
-              : "text-ink-soft hover:text-ink hover:bg-white"
-          }`}
-        >
-          12th HSC
-        </button>
+        {[["sslc", "10th SSLC"], ["hsc", "12th HSC"], ["nptel", "NPTEL"]].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setDocType(id)}
+            aria-pressed={docType === id}
+            className={`cursor-pointer py-2 px-2 text-xs font-semibold rounded-sm transition-colors ${
+              docType === id
+                ? "bg-ink text-white shadow-xs"
+                : "text-ink-soft hover:text-ink hover:bg-white"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <label

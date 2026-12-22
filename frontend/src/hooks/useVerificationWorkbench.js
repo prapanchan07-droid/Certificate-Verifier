@@ -303,7 +303,9 @@ export function useVerificationWorkbench() {
   }, [cancelActiveRun, appendLog]);
 
   const executePipeline = useCallback(
-    async (fileToVerify, targetDocType, { useSimulation }) => {
+    async (fileToVerify, targetDocType, { useSimulation: requestedSimulation }) => {
+      // The scanner simulation only has SSLC/HSC scripts; NPTEL always runs live.
+      const useSimulation = requestedSimulation && targetDocType !== "nptel";
       const runId = ++runSequenceRef.current;
       const req = verifyControllerRef.current.begin();
 

@@ -1,132 +1,85 @@
-import SealMark from "./components/SealMark";
-import ScannerControls from "./components/ScannerControls";
-import FileUploader from "./components/FileUploader";
-import VerificationMetrics from "./components/VerificationMetrics";
-import ImagingPipeline from "./components/ImagingPipeline";
-import Dashboard from "./components/Dashboard";
-import TechnicalDetailsDrawer from "./components/TechnicalDetailsDrawer";
-import { useVerificationWorkbench } from "./hooks/useVerificationWorkbench";
+import { useEffect, useState } from "react";
+import { useAuth } from "./auth/AuthContext";
+import LoginCard from "./components/LoginCard";
+import Sidebar from "./components/Sidebar";
+import Workbench from "./components/Workbench";
+import AnalyticsView from "./components/AnalyticsView";
+import HistoryView from "./components/HistoryView";
+import AdminView from "./components/AdminView";
 
-function PlusIcon() {
+function Splash({ children }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 5v14M5 12h14"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-    </svg>
+    <div className="min-h-screen bg-surface flex items-center justify-center px-4 text-center">
+      <div className="text-sm text-ink-soft max-w-sm space-y-3">{children}</div>
+    </div>
   );
 }
 
-export default function App() {
-  const {
-    scannerStatus,
-    scannerProfile,
-    setScannerProfile,
-    connectScanner,
-    disconnectScanner,
-    systemHealth,
-    refreshSystemHealth,
-    docType,
-    setDocType,
-    stagedFile,
-    validationError,
-    selectAndVerifyFile,
-    rerunStagedFile,
-    resetWorkbench,
-    simSteps,
-    realVerification,
-    results,
-    isBusy,
-    cancelActiveRun,
-  } = useVerificationWorkbench();
+const SIDEBAR_KEY = "certifyx.sidebar.collapsed";
 
-  const isSimulating =
-    scannerStatus === "scanning" && realVerification.status !== "running";
-  const isRealLoading = realVerification.status === "running";
-  const isCancelled = realVerification.status === "cancelled";
+function initialCollapsed() {
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_KEY);
+    if (saved !== null) return saved === "1";
+  } catch {
+    /* storage unavailable */
+  }
+  return window.innerWidth < 768;
+}
+
+export default function App() {
+  const { status, error, user, isAdmin, signOut } = useAuth();
+  const [view, setView] = useState("verify"); // verify | dashboard | history | admin
+  const [workbenchKey, setWorkbenchKey] = useState(0);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+  }, [collapsed]);
+
+  if (status === "loading") return <Splash>Loading…</Splash>;
+  if (status === "signedOut") return <LoginCard />;
+  if (status === "error") {
+    return (
+      <Splash>
+        <p role="alert" className="text-seal">{error}</p>
+        <button type="button" onClick={signOut}
+          className="font-semibold text-accent hover:text-accent-hover cursor-pointer">
+          Sign out
+        </button>
+      </Splash>
+    );
+  }
+
+  // A role downgrade must not leave the Admin screen open.
+  const current = view === "admin" && !isAdmin ? "verify" : view;
+
+  const select = (id) => {
+    // Choosing "New Verification" while already on it starts a fresh run.
+    if (id === "verify" && current === "verify") setWorkbenchKey((k) => k + 1);
+    setView(id);
+  };
 
   return (
-    <div className="min-h-screen bg-canvas text-ink font-body flex flex-col">
-      <header className="border-b border-line bg-white">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <SealMark />
-            <div>
-              <h1 className="font-display text-xl font-bold text-ink leading-tight">
-                CertifyX
-              </h1>
-              <p className="text-xs text-ink-soft">
-                Tamil Nadu SSLC &amp; HSC Certificate Verification
-              </p>
-            </div>
-          </div>
+    <div className="min-h-screen bg-canvas">
+      <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}
+        view={current} onSelect={select} user={user} isAdmin={isAdmin} onSignOut={signOut} />
 
-          <button
-            type="button"
-            onClick={resetWorkbench}
-            className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-ink hover:bg-slate-800 text-white transition-colors"
-          >
-            <PlusIcon />
-            <span>New Verification</span>
-          </button>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-6 py-6 space-y-6 flex-1 w-full">
-        <ScannerControls
-          scannerStatus={scannerStatus}
-          scannerProfile={scannerProfile}
-          onProfileChange={setScannerProfile}
-          onConnect={connectScanner}
-          onDisconnect={disconnectScanner}
-          systemHealth={systemHealth}
-          onRefreshHealth={refreshSystemHealth}
-          realVerification={realVerification}
-        />
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-          <div className="lg:col-span-1 space-y-6">
-            <FileUploader
-              docType={docType}
-              setDocType={setDocType}
-              stagedFile={stagedFile}
-              validationError={validationError}
-              onSelectFile={selectAndVerifyFile}
-              onRerun={rerunStagedFile}
-              onReset={resetWorkbench}
-              onCancel={cancelActiveRun}
-              isBusy={isBusy}
-            />
-            {results && results.final_decision !== "ERROR" && (
-              <VerificationMetrics results={results} />
-            )}
-          </div>
-
-          <div className="lg:col-span-2 space-y-5">
-            <ImagingPipeline
-              simSteps={simSteps}
-              realVerification={realVerification}
-            />
-            <Dashboard
-              results={results}
-              loading={isRealLoading}
-              simulating={isSimulating}
-              cancelled={isCancelled}
-            />
-            <TechnicalDetailsDrawer
-              simSteps={simSteps}
-              stagedFile={stagedFile}
-            />
-          </div>
-        </div>
-      </main>
-
-      <footer className="max-w-7xl mx-auto px-6 pb-8 pt-2 text-xs text-ink-muted w-full">
-        Cross-checks certificate QR and OCR records against the issuing board. Does not replace direct board verification.
-      </footer>
+      <div className={`transition-[padding] duration-200 ${collapsed ? "pl-16" : "pl-64"}`}>
+        {/* The workbench stays mounted so a running verification survives screen switches. */}
+        <div hidden={current !== "verify"}><Workbench key={workbenchKey} /></div>
+        {current !== "verify" && (
+          <main className="max-w-7xl mx-auto px-6 py-6">
+            {current === "dashboard" && <AnalyticsView active />}
+            {current === "history" && <HistoryView active />}
+            {current === "admin" && <AdminView active />}
+          </main>
+        )}
+      </div>
     </div>
   );
 }

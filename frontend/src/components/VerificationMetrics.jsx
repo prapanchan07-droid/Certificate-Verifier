@@ -1,4 +1,12 @@
 function ScanBar({ label, value, color }) {
+  if (value === null || value === undefined) {
+    return (
+      <div className="flex justify-between items-baseline text-xs">
+        <span className="text-ink-soft">{label}</span>
+        <span className="text-ink-muted">Not analysed</span>
+      </div>
+    );
+  }
   const numeric = Number.isFinite(Number(value)) ? Number(value) : 0;
   const pct = Math.min(100, Math.max(0, Math.round(numeric * 100)));
   return (

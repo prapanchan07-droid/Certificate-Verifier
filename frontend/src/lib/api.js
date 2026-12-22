@@ -50,6 +50,22 @@ export function createLatestRequestController() {
   };
 }
 
+let authHandlers = { getToken: async () => null, onUnauthorized: () => {} };
+
+/** Lets the auth layer supply the bearer token and react to a 401. */
+export function setAuthHandlers(handlers) {
+  authHandlers = { ...authHandlers, ...handlers };
+}
+
+async function authFetch(url, init = {}) {
+  const token = await authHandlers.getToken();
+  const headers = new Headers(init.headers || {});
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(url, { ...init, headers });
+  if (response.status === 401) authHandlers.onUnauthorized();
+  return response;
+}
+
 async function parseErrorDetail(response, fallbackMessage) {
   try {
     const contentType = response.headers.get("content-type") || "";
@@ -73,7 +89,7 @@ export async function verifyCertificate(file, docType = "sslc", { signal } = {})
   const formData = new FormData();
   formData.append("file", file);
   const endpoint = `${API_BASE_URL}/api/academic/${docType.toLowerCase()}`;
-  const response = await fetch(endpoint, {
+  const response = await authFetch(endpoint, {
     method: "POST",
     body: formData,
     signal,
@@ -86,7 +102,7 @@ export async function verifyCertificate(file, docType = "sslc", { signal } = {})
 
 export async function downloadReport(results, { signal } = {}) {
   const endpoint = `${API_BASE_URL}/api/report`;
-  const response = await fetch(endpoint, {
+  const response = await authFetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(results),
@@ -130,7 +146,7 @@ export async function fetchSystemHealth({ signal } = {}) {
 }
 
 export async function createSimulationSession(docType = "sslc", { signal } = {}) {
-  const response = await fetch(`${API_BASE_URL}/api/simulation/scanner/sessions`, {
+  const response = await authFetch(`${API_BASE_URL}/api/simulation/scanner/sessions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ doc_type: docType.toLowerCase() }),
@@ -146,7 +162,7 @@ export async function createSimulationSession(docType = "sslc", { signal } = {})
 }
 
 export async function runSimulationStep1(sessionId, { signal } = {}) {
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/simulation/scanner/sessions/${encodeURIComponent(sessionId)}/imaging/step-1`,
     { method: "POST", signal }
   );
@@ -159,7 +175,7 @@ export async function runSimulationStep1(sessionId, { signal } = {}) {
 export async function runSimulationStep2(sessionId, file, { signal } = {}) {
   const formData = new FormData();
   formData.append("file", file);
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/simulation/scanner/sessions/${encodeURIComponent(sessionId)}/imaging/step-2`,
     { method: "POST", body: formData, signal }
   );
@@ -170,12 +186,49 @@ export async function runSimulationStep2(sessionId, file, { signal } = {}) {
 }
 
 export async function runSimulationStep3(sessionId, { signal } = {}) {
-  const response = await fetch(
+  const response = await authFetch(
     `${API_BASE_URL}/api/simulation/scanner/sessions/${encodeURIComponent(sessionId)}/imaging/step-3`,
     { method: "POST", signal }
   );
   if (!response.ok) {
     throw await createHttpError(response, `Step 3 failed (${response.status})`);
+  }
+  return response.json();
+}
+
+async function getJson(path, params, { signal } = {}) {
+  const query = new URLSearchParams();
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== "") query.set(key, value);
+  });
+  const suffix = query.toString() ? `?${query}` : "";
+  const response = await authFetch(`${API_BASE_URL}${path}${suffix}`, { signal });
+  if (!response.ok) {
+    throw await createHttpError(response, `Request failed (${response.status})`);
+  }
+  return response.json();
+}
+
+export const fetchMe = (options) => getJson("/api/me", null, options);
+export const fetchMyHistory = (params, options) => getJson("/api/history", params, options);
+export const fetchAdminHistory = (params, options) =>
+  getJson("/api/admin/history", params, options);
+export const fetchMySummary = (options) => getJson("/api/history/summary", null, options);
+export const fetchAdminSummary = (options) => getJson("/api/admin/summary", null, options);
+export const fetchAdminUsers = (options) => getJson("/api/admin/users", null, options);
+
+export async function changeUserRole(userId, role, { signal } = {}) {
+  const response = await authFetch(
+    `${API_BASE_URL}/api/admin/users/${encodeURIComponent(userId)}/role`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+      signal,
+    }
+  );
+  if (!response.ok) {
+    throw await createHttpError(response, `Role change failed (${response.status})`);
   }
   return response.json();
 }

@@ -2,10 +2,12 @@
 
 import io
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from app.core.auth import CurrentUser, require_user
 from app.main import app
 
 
@@ -13,6 +15,14 @@ class ApplicationRouteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = TestClient(app)
+        app.dependency_overrides[require_user] = lambda: CurrentUser("u-1", "t@example.test", "user")
+        cls.history = patch("app.routers.academic.record_verification")
+        cls.history.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.history.stop()
+        app.dependency_overrides.pop(require_user, None)
 
     def test_health_reports_ml_availability(self):
         response = self.client.get("/")

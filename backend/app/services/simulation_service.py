@@ -30,8 +30,8 @@ class VirtualScannerSimulationService:
         }
         self._sessions: dict[str, dict[str, Any]] = {}
 
-    def create_session(self, doc_type: str) -> dict:
-        normalized_type = doc_type.lower()
+    def create_session(self, doc_type: str, owner_id: Optional[str] = None) -> dict:
+        normalized_type = doc_type.lower() if isinstance(doc_type, str) else ""
         if normalized_type not in self._verification_services:
             raise HTTPException(status_code=422, detail="doc_type must be 'sslc' or 'hsc'.")
 
@@ -39,6 +39,7 @@ class VirtualScannerSimulationService:
         created_at = datetime.now(timezone.utc).isoformat()
         self._sessions[session_id] = {
             "doc_type": normalized_type,
+            "owner_id": owner_id,
             "created_at": created_at,
             "step": 0,
             "step3_running": False,
@@ -48,8 +49,9 @@ class VirtualScannerSimulationService:
         }
         return self._public_session(session_id, self._sessions[session_id])
 
-    async def run_step(self, session_id: str, step: int, file: Optional[UploadFile] = None) -> dict:
-        session = self._get_session(session_id)
+    async def run_step(self, session_id: str, step: int, file: Optional[UploadFile] = None,
+                       owner_id: Optional[str] = None) -> dict:
+        session = self._get_session(session_id, owner_id)
 
         if step == 1:
             if session["step"] != 0:
@@ -118,15 +120,22 @@ class VirtualScannerSimulationService:
 
         raise HTTPException(status_code=422, detail="step must be 1, 2, or 3.")
 
-    def get_report(self, session_id: str) -> bytes:
-        session = self._get_session(session_id)
+    def describe(self, session_id: str, owner_id: Optional[str] = None) -> dict:
+        """Document type and uploaded file name, for history records."""
+        session = self._get_session(session_id, owner_id)
+        image = session["image"] or {}
+        return {"doc_type": session["doc_type"], "filename": image.get("filename")}
+
+    def get_report(self, session_id: str, owner_id: Optional[str] = None) -> bytes:
+        session = self._get_session(session_id, owner_id)
         if session["step"] != 3 or session["report"] is None:
             raise HTTPException(status_code=409, detail="Complete simulated imaging step 3 before requesting a report.")
         return session["report"]
 
-    def _get_session(self, session_id: str) -> dict:
+    def _get_session(self, session_id: str, owner_id: Optional[str] = None) -> dict:
         session = self._sessions.get(session_id)
-        if session is None:
+        # Another user's session looks exactly like a missing one.
+        if session is None or (owner_id is not None and session.get("owner_id") != owner_id):
             raise HTTPException(status_code=404, detail="Virtual scanner session not found.")
         return session
 
