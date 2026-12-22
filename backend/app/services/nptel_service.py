@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import io
+import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -27,20 +28,55 @@ from app.core.qr_engine import QREngine
 from app.parsers import nptel_parser
 from app.services.base_verification import BaseVerificationService
 
+logger = logging.getLogger(__name__)
+
 _FOOTER_REGION = (0.84, 1.0)
 _LOOKUP_TIMEOUT = (3, 8)
 _MAX_PORTAL_BYTES = 8 * 1024 * 1024
 _clean = nptel_parser._clean_line
 _PORTAL_HOSTS = ("nptel.ac.in", "archive.nptel.ac.in")  # archive.* is also covered as a subdomain
 _IFRAME_RE = re.compile(rb"<iframe\b[^>]*?\bsrc\s*=\s*[\"']([^\"']+)[\"']", re.I)
+_PDF_LINK_RE = re.compile(rb"<a\b[^>]*?\bhref\s*=\s*[\"']([^\"']+)[\"']", re.I)
+_AUTH_PATH_RE = re.compile(r"/(?:login|signin|sign-in|auth|oauth|sso)(?:/|$)", re.I)
 _REDIRECT_STATUSES = (301, 302, 307, 308)
 _GCS_HOST = "storage.googleapis.com"
-# Signed certificate PDFs live under one of these bucket paths (update when NPTEL
-# starts a new session folder), or are signed by NPTEL's service account.
-_GCS_PATH_PREFIXES = ("/2026-mar-halltickets/certificate-generation-mar26/",)
+# Signed certificate PDFs live under one of these bucket paths (override via
+# NPTEL_GCS_PATH_PREFIXES or update when NPTEL starts a new session folder),
+# or are signed by NPTEL's service account.
+_GCS_PATH_PREFIXES = (
+    "/2026-mar-halltickets/certificate-generation-mar26/",
+    "/2026-oct-halltickets/",
+    "/2026-nov-halltickets/",
+)
 _GCS_SERVICE_ACCOUNT = "nptel-exam.iam.gserviceaccount.com"
 _CERT_ID_RE = re.compile(r"(?:NOC|NPTEL)\d{2}[A-Z]{2,4}\d{1,4}S\d{6,}", re.I)
 _MIN_PDF_TEXT_CHARS = 40  # less than this = flattened/scanned PDF, use OCR
+
+
+def _redact_url(url: Optional[str]) -> str:
+    """Scheme + host(:port) + path without query strings, fragments, or userinfo."""
+    if not url:
+        return "<empty>"
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        port = f":{parsed.port}" if parsed.port else ""
+        if parsed.scheme or host:
+            return f"{parsed.scheme}://{host}{port}{parsed.path}"
+        return parsed.path or "<relative>"
+    except ValueError:
+        return "<invalid-url>"
+
+
+def _configured_gcs_prefixes(prefixes: Optional[Tuple[str, ...]] = None) -> Tuple[str, ...]:
+    if prefixes is not None:
+        return tuple(prefixes)
+    raw = os.environ.get("NPTEL_GCS_PATH_PREFIXES", "").strip()
+    if raw:
+        extra = tuple(p.strip() for p in raw.split(",") if p.strip())
+        if extra:
+            return extra + _GCS_PATH_PREFIXES
+    return _GCS_PATH_PREFIXES
 
 CHECK_LABELS = {
     "roll_format": "Roll number has the NPTEL format",
@@ -167,10 +203,12 @@ class NPTELVerificationService(BaseVerificationService):
     @staticmethod
     def portal_url_is_safe(url: Optional[str]) -> bool:
         """https only, nptel.ac.in / archive.nptel.ac.in or a subdomain of them,
-        no user@, default port."""
+        no user@, default port, and not an auth/login redirect path."""
         try:
             parsed = urlparse(url or "")
             host = (parsed.hostname or "").lower()
+            if _AUTH_PATH_RE.search(parsed.path or ""):
+                return False
             return (parsed.scheme == "https" and parsed.username is None
                     and parsed.port in (None, 443)
                     and any(host == h or host.endswith("." + h) for h in _PORTAL_HOSTS))
@@ -178,7 +216,11 @@ class NPTELVerificationService(BaseVerificationService):
             return False
 
     @staticmethod
-    def gcs_pdf_redirect_is_safe(location: Optional[str], requested_url: str) -> bool:
+    def gcs_pdf_redirect_is_safe(
+        location: Optional[str],
+        requested_url: str,
+        prefixes: Optional[Tuple[str, ...]] = None,
+    ) -> bool:
         """A signed-PDF redirect target: https, no user@, port 443/None, host exactly
         storage.googleapis.com, a .pdf path in an NPTEL bucket folder (or signed by
         NPTEL's service account), and, when the requested link names a certificate
@@ -193,7 +235,8 @@ class NPTELVerificationService(BaseVerificationService):
             if not path.lower().endswith(".pdf"):
                 return False
             credential = " ".join(parse_qs(parsed.query).get("X-Goog-Credential", []))
-            if not (path.startswith(_GCS_PATH_PREFIXES) or _GCS_SERVICE_ACCOUNT in credential):
+            allowed_prefixes = _configured_gcs_prefixes(prefixes)
+            if not (path.startswith(allowed_prefixes) or _GCS_SERVICE_ACCOUNT in credential):
                 return False
             wanted = _CERT_ID_RE.search(unquote(requested_url or ""))
             if wanted:
@@ -213,8 +256,18 @@ class NPTELVerificationService(BaseVerificationService):
             with requests.get(url, timeout=_LOOKUP_TIMEOUT, allow_redirects=False, stream=True,
                               headers={"User-Agent": "CertifyX-verifier",
                                        "Accept": "application/pdf,text/html"}) as response:
+                content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip()
                 if response.status_code in _REDIRECT_STATUSES:
-                    return "redirect", (response.status_code, response.headers.get("Location"))
+                    location = response.headers.get("Location")
+                    logger.info(
+                        "NPTEL portal GET %s -> status=%d ct=%s location=%s",
+                        _redact_url(url), response.status_code, content_type or "-", _redact_url(location),
+                    )
+                    return "redirect", (response.status_code, location)
+                logger.info(
+                    "NPTEL portal GET %s -> status=%d ct=%s",
+                    _redact_url(url), response.status_code, content_type or "-",
+                )
                 if response.status_code != 200:
                     return "error", "Portal answered HTTP %d." % response.status_code
                 declared = response.headers.get("Content-Length")
@@ -227,37 +280,55 @@ class NPTELVerificationService(BaseVerificationService):
                         return "error", "Portal file is too large."
                 return "body", bytes(data)
         except requests.RequestException as e:
+            logger.info("NPTEL portal GET %s -> error=%s", _redact_url(url), type(e).__name__)
             return "error", "Portal unreachable (%s)." % type(e).__name__
 
-    def _fetch(self, url: str, allow_gcs_pdf_redirect: bool = False) -> Tuple[Optional[bytes], str]:
-        """(body, "") or (None, reason). Redirects are never followed
-        automatically. With allow_gcs_pdf_redirect, ONE 301/302/307/308 whose
-        Location passes gcs_pdf_redirect_is_safe() is fetched, once, and a
-        further redirect is rejected."""
+    def _fetch_resolved(
+        self,
+        url: str,
+        allow_gcs_pdf_redirect: bool = False,
+        allow_portal_redirect: bool = False,
+    ) -> Tuple[Optional[bytes], str, str]:
+        """(body, "", resolved_url) or (None, reason, resolved_url). Redirects are
+        never followed automatically. Allows at most ONE 301/302/307/308 hop when
+        its Location passes either portal_url_is_safe (if allow_portal_redirect)
+        or gcs_pdf_redirect_is_safe (if allow_gcs_pdf_redirect)."""
         kind, value = self._get_once(url)
         if kind == "body":
-            return value, ""
+            return value, "", url
         if kind == "error":
-            return None, value
+            return None, value, url
         status, location = value
-        if not allow_gcs_pdf_redirect:
-            return None, "Portal answered HTTP %d." % status
+        if not (allow_gcs_pdf_redirect or allow_portal_redirect):
+            return None, "Portal answered HTTP %d." % status, url
         target = urljoin(url, location) if location else ""
-        if not self.gcs_pdf_redirect_is_safe(target, url):
-            return None, "Portal answered HTTP %d with a redirect that is not allowed (inconclusive)." % status
+        portal_ok = allow_portal_redirect and self.portal_url_is_safe(target)
+        gcs_ok = allow_gcs_pdf_redirect and self.gcs_pdf_redirect_is_safe(target, url)
+        if not (portal_ok or gcs_ok):
+            return (
+                None,
+                "Portal answered HTTP %d with a redirect that is not allowed (inconclusive)." % status,
+                url,
+            )
         kind, value = self._get_once(target)
         if kind == "body":
-            return value, ""
+            return value, "", target
         if kind == "redirect":
-            return None, "Portal redirected more than once (inconclusive)."
-        return None, value
+            return None, "Portal redirected more than once (inconclusive).", target
+        return None, value, target
+
+    def _fetch(self, url: str, allow_gcs_pdf_redirect: bool = False) -> Tuple[Optional[bytes], str]:
+        body, reason, _ = self._fetch_resolved(
+            url, allow_gcs_pdf_redirect=allow_gcs_pdf_redirect, allow_portal_redirect=False
+        )
+        return body, reason
 
     def _download_pdf(self, url: str) -> Tuple[Optional[bytes], str]:
         """(pdf bytes, "") or (None, reason). The QR link may serve the PDF
-        directly, or an HTML wrapper with one <iframe> pointing at the PDF
-        (archive.nptel.ac.in). The frame is followed once, only if it passes
-        the same URL check, and a second HTML page is never followed."""
-        body, reason = self._fetch(url)
+        directly, redirect once within NPTEL (e.g. nptel.ac.in/verify/NOC-...
+        -> beta.nptel.ac.in/verify/NOC-...), or serve an HTML wrapper with one
+        <iframe> or one PDF <a href> pointing at the PDF."""
+        body, reason, base_url = self._fetch_resolved(url, allow_portal_redirect=True)
         if body is None:
             return None, reason
         if body.startswith(b"%PDF"):
@@ -266,10 +337,25 @@ class NPTELVerificationService(BaseVerificationService):
         not_pdf = "Portal did not return a PDF (inconclusive)."
         if not (head.startswith(b"<!doctype") or b"<html" in head):
             return None, not_pdf
+
+        target = None
         frames = _IFRAME_RE.findall(body)
-        if len(frames) != 1:
+        if len(frames) == 1:
+            target = urljoin(base_url, html.unescape(frames[0].decode("latin-1")).strip())
+        elif len(frames) == 0:
+            pdf_hrefs = []
+            for raw_href in _PDF_LINK_RE.findall(body):
+                href = html.unescape(raw_href.decode("latin-1")).strip()
+                try:
+                    if urlparse(href).path.lower().endswith(".pdf"):
+                        pdf_hrefs.append(href)
+                except ValueError:
+                    continue
+            if len(pdf_hrefs) == 1:
+                target = urljoin(base_url, pdf_hrefs[0])
+
+        if not target:
             return None, not_pdf
-        target = urljoin(url, html.unescape(frames[0].decode("latin-1")).strip())
         if not self.portal_url_is_safe(target):
             return None, "Portal frame points outside NPTEL or is not https (inconclusive)."
         inner, reason = self._fetch(target, allow_gcs_pdf_redirect=True)
@@ -324,11 +410,19 @@ class NPTELVerificationService(BaseVerificationService):
             if bottom - top < 20:
                 return None
             band = gray[max(0, top):min(height, bottom), int(width * 0.18):int(width * 0.82)]
+            noisy_fallback = None
             for psm in (11, 4, 6, 7):  # sparse text first: it ignores the surrounding scripts
                 for line in self.ocr_engine.read_crop(band, psm).splitlines():
                     candidate = nptel_parser._plausible_name(_clean(line))
-                    if candidate and nptel_parser.name_match(candidate, portal_name)[0]:
-                        return candidate
+                    if not candidate:
+                        continue
+                    matched, noise = nptel_parser.name_match(candidate, portal_name)
+                    if matched:
+                        if not noise:
+                            return candidate
+                        if noisy_fallback is None:
+                            noisy_fallback = candidate
+            return noisy_fallback
         except Exception as e:
             print("NPTEL awardee retry failed:", type(e).__name__)
         return None
@@ -418,6 +512,7 @@ class NPTELVerificationService(BaseVerificationService):
             # rather than a number that looks like a measurement.
             response["ai_match_score"] = None
             response["tamper_probability"] = None
+            onnx_prob = self.onnx_tamper(img)
             portal_view = {k: v for k, v in (official["portal_fields"] or {}).items() if k != "raw_text"}
             response["nptel_verification"] = {
                 "fields": {k: v for k, v in fields.items() if k != "raw_text"},
@@ -431,12 +526,25 @@ class NPTELVerificationService(BaseVerificationService):
                 },
                 "tamper_analysis": "not_available",
             }
+            official_match = bool(
+                official["matched"]
+                and qr_results.get("domain_authenticity")
+                and qr_results.get("is_secure")
+            )
+            if onnx_prob is not None:  # telemetry only: portal/QR evidence still decides the verdict
+                response["tamper_probability"] = round(float(onnx_prob), 4)
+                response["nptel_verification"]["tamper_analysis"] = {
+                    "source": "onnx_ela",
+                    "probability": round(float(onnx_prob), 4),
+                    "decoupled_by_official_match": official_match,
+                }
             response["extracted_metadata"] = {k: v for k, v in fields.items() if k != "raw_text"}
             response["decision_reason"] = reason
             response["decision_explanation"] = explanation
             response["decision_details"] = {
                 "qr_verified": bool(qr_results.get("domain_authenticity") and qr_results.get("is_secure")),
-                "official_match": bool(official["matched"]),
+                "official_match": official_match,
+                "compression_decoupled": official_match,
                 "failed_checks": [k for k, v in checks.items() if v is False],
             }
             print("=" * 60)

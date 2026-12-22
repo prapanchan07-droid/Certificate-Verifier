@@ -14,6 +14,7 @@ from app.core.ai_engine import AIVerificationEngine
 from app.core.ocr_engine import OCREngine
 from app.core.qr_engine import QREngine
 from app.core.official_verifier import OfficialVerifier
+from app.core.tamper_onnx import TamperScorer
 
 # explain_verdict is document-type-agnostic (verdict/confidence/checks/
 # top_factors are all generic), so it's shared infrastructure here rather
@@ -28,6 +29,22 @@ from explanation_engine import explain_verdict
 class BaseVerificationService(ABC):
 
     doc_type: str = "unknown"
+
+    _tamper_scorer = None
+    _tamper_scorer_ready = False
+
+    def onnx_tamper(self, img):
+        """Doc-specific ELA-CNN tamper probability, or None when no model is configured.
+
+        Built lazily: services are constructed at import time, before the startup hook
+        has loaded .env, so the env var must be read at first use.
+        """
+        if not self._tamper_scorer_ready:
+            self._tamper_scorer = TamperScorer.from_env(self.doc_type)
+            self._tamper_scorer_ready = self._tamper_scorer is not None
+        if self._tamper_scorer is None:
+            return None
+        return self._tamper_scorer.score(img)
 
     # Class-level default so every subclass gets this without having to
     # redeclare it. Override on a specific subclass only if that document

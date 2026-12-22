@@ -42,6 +42,10 @@ class HSCVerificationService(BaseVerificationService):
                 img,
                 TEMPLATE_PATH,
             )
+            # Doc-specific ELA-CNN replaces the template-based tamper telemetry when configured.
+            onnx_prob = self.onnx_tamper(img)
+            if onnx_prob is not None:
+                tamper_score = float(onnx_prob)
 
             # your formula-based decision
             if comparison:
@@ -100,10 +104,25 @@ class HSCVerificationService(BaseVerificationService):
                 final_verdict = decision["decision"]
                 confidence = decision["confidence"]
 
+            official_match = (
+                not official_unavailable
+                and bool(comparison)
+                and comparison.get("score") == 100
+                and bool(qr_results.get("domain_authenticity", False))
+                and bool(qr_results.get("is_secure", False))
+            )
+
             if official_unavailable:
                 final_verdict = "UNVERIFIED"
+            elif official_match:
+                # Portal match with a secure authentic QR decouples JPEG/WhatsApp
+                # compression tamper scores from overturning a GENUINE verdict.
+                final_verdict = "GENUINE"
+                confidence = max(int(confidence), 95)
+
             if ml_block:
                 ml_block["verdict"] = final_verdict
+                ml_block["confidence"] = confidence
 
             display_metadata = self.build_display_metadata(
                 official_data,
@@ -128,6 +147,18 @@ class HSCVerificationService(BaseVerificationService):
                 response["decision_reason"] = decision["reason"]
                 response["decision_explanation"] = decision["explanation"]
                 response["decision_details"] = decision["details"]
+            else:
+                response["decision_details"] = {
+                    "qr_verified": bool(
+                        qr_results.get("domain_authenticity", False)
+                        and qr_results.get("is_secure", False)
+                    ),
+                    "official_match": official_match,
+                    "official_unavailable": official_unavailable,
+                    "compression_decoupled": official_match,
+                    "tamper_source": "onnx_ela" if onnx_prob is not None else "template",
+                    "onnx_tamper_prob": round(float(onnx_prob), 4) if onnx_prob is not None else None,
+                }
 
             return response
 
