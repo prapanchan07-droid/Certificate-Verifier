@@ -1,5 +1,6 @@
 import io
 from datetime import datetime
+from xml.sax.saxutils import escape
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import cm
@@ -38,7 +39,15 @@ _VERDICT_CAVEATS = {
 }
 
 
+def _safe_text(value) -> str:
+    """Convert untrusted values to plain text safe inside a ReportLab paragraph."""
+    return escape(str(value))
+
+
 def generate_pdf_report(data: dict) -> io.BytesIO:
+    if not isinstance(data, dict):
+        data = {}
+
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
         buffer,
@@ -75,9 +84,9 @@ def generate_pdf_report(data: dict) -> io.BytesIO:
         fontSize=18,
         spaceAfter=4,
     )
-    story.append(Paragraph(f"Result: {verdict}", verdict_style))
+    story.append(Paragraph(f"Result: {_safe_text(verdict)}", verdict_style))
     story.append(Paragraph(
-        f"<b>Confidence:</b> {data.get('confidence_score', 0)}%",
+        f"<b>Confidence:</b> {_safe_text(data.get('confidence_score', 0))}%",
         styles["Normal"],
     ))
 
@@ -99,6 +108,8 @@ def generate_pdf_report(data: dict) -> io.BytesIO:
     # --- OCR Metadata ---
     story.append(Paragraph("<b>Extracted Details (OCR)</b>", styles["Heading2"]))
     meta = data.get("extracted_metadata", {})
+    if not isinstance(meta, dict):
+        meta = {}
     for label, key in [
         ("Candidate name", "candidate_name"),
         ("Roll number", "roll_no"),
@@ -107,17 +118,23 @@ def generate_pdf_report(data: dict) -> io.BytesIO:
         ("Institution", "institution"),
     ]:
         val = meta.get(key) or "—"
-        story.append(Paragraph(f"{label}: <b>{val}</b>", styles["Normal"]))
+        story.append(Paragraph(f"{label}: <b>{_safe_text(val)}</b>", styles["Normal"]))
     story.append(Spacer(1, 10))
 
     # --- Official verification ---
     story.append(Paragraph("<b>Official Record Check</b>", styles["Heading2"]))
-    ov = data.get("official_verification", {})
+    ov = data.get("official_verification") or {}
+    if not isinstance(ov, dict):
+        ov = {}
     ov_status = ov.get("status", "NOT_CHECKED")
-    story.append(Paragraph(f"Status: <b>{ov_status}</b>", styles["Normal"]))
+    story.append(Paragraph(f"Status: <b>{_safe_text(ov_status)}</b>", styles["Normal"]))
     if ov_status == "MATCHED":
-        story.append(Paragraph(f"Score: <b>{ov.get('score', 0)}/100</b>", styles["Normal"]))
-        checks = ov.get("checks", {})
+        story.append(Paragraph(
+            f"Score: <b>{_safe_text(ov.get('score', 0))}/100</b>", styles["Normal"]
+        ))
+        checks = ov.get("checks") or {}
+        if not isinstance(checks, dict):
+            checks = {}
         labels = {
             "roll_no_match": "Roll number",
             "reg_no_match": "Register number",
@@ -136,10 +153,16 @@ def generate_pdf_report(data: dict) -> io.BytesIO:
 
     # --- QR code ---
     story.append(Paragraph("<b>QR Code</b>", styles["Heading2"]))
-    qr = data.get("qr_verification", {})
-    story.append(Paragraph(f"Status: <b>{qr.get('status', 'N/A')}</b>", styles["Normal"]))
+    qr = data.get("qr_verification") or {}
+    if not isinstance(qr, dict):
+        qr = {}
+    story.append(Paragraph(
+        f"Status: <b>{_safe_text(qr.get('status', 'N/A'))}</b>", styles["Normal"]
+    ))
     if qr.get("domain"):
-        story.append(Paragraph(f"Domain: <b>{qr['domain']}</b>", styles["Normal"]))
+        story.append(Paragraph(
+            f"Domain: <b>{_safe_text(qr['domain'])}</b>", styles["Normal"]
+        ))
         story.append(Paragraph(
             f"Secure HTTPS: <b>{'Yes' if qr.get('is_secure') else 'No'}</b>",
             styles["Normal"],
@@ -153,13 +176,28 @@ def generate_pdf_report(data: dict) -> io.BytesIO:
     # --- AI analysis ---
     story.append(Paragraph("<b>AI / Image Analysis</b>", styles["Heading2"]))
     story.append(Paragraph(
-        f"Layout match score: <b>{data.get('ai_match_score', 0)}</b>",
+        f"Layout match score: <b>{_safe_text(data.get('ai_match_score', 0))}</b>",
         styles["Normal"],
     ))
     story.append(Paragraph(
-        f"Tamper probability: <b>{data.get('tamper_probability', 0)}</b>",
+        f"Tamper probability: <b>{_safe_text(data.get('tamper_probability', 0))}</b>",
         styles["Normal"],
     ))
+
+    simulation_label = data.get("simulation_label")
+    if simulation_label or data.get("data_origin") == "simulated":
+        disclaimer = (
+            f"Simulated operation: {_safe_text(simulation_label)}"
+            if simulation_label
+            else "Simulated operation: This report contains simulated data."
+        )
+        story.append(Paragraph(
+            disclaimer,
+            ParagraphStyle(
+                "SimulationDisclaimer", parent=styles["Normal"],
+                fontSize=9, textColor=colors.HexColor("#8C3A2E"),
+            ),
+        ))
 
     story.append(Spacer(1, 16))
     story.append(HRFlowable(width="100%", thickness=0.5,

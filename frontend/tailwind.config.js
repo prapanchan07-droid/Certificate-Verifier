@@ -4,37 +4,43 @@ export default {
   theme: {
     extend: {
       colors: {
-        paper: "#F7F2E7",
-        "paper-line": "#DCD2B8",
-        ink: "#1E2A44",
-        "ink-soft": "#6B6354",
-        seal: "#8C3A2E",
-        registrar: "#2F6B4F",
-        caution: "#A87C2A",
-        steel: "#2E5677",
+        canvas: "#FFFFFF",
+        surface: "#F8FAFC",
+        line: "#E2E8F0",
+        ink: "#0C0F14",
+        "ink-soft": "#475569",
+        "ink-muted": "#64748B",
+        accent: "#1A5CFF",
+        "accent-hover": "#154EE0",
+        // Semantic aliases preserved for existing utility classes
+        paper: "#F8FAFC",
+        "paper-line": "#E2E8F0",
+        seal: "#DC2626",
+        registrar: "#0F766E",
+        caution: "#B45309",
+        steel: "#1A5CFF",
       },
       fontFamily: {
-        display: ["Fraunces", "serif"],
-        body: ["'Source Sans 3'", "sans-serif"],
-        mono: ["'IBM Plex Mono'", "monospace"],
+        display: ["'Plus Jakarta Sans'", "Inter", "sans-serif"],
+        body: ["Inter", "'Plus Jakarta Sans'", "sans-serif"],
+        mono: ["'JetBrains Mono'", "monospace"],
       },
       keyframes: {
         stampDrop: {
-          "0%": { transform: "translateY(-36px) rotate(-18deg) scale(1.35)", opacity: "0" },
-          "55%": { transform: "translateY(2px) rotate(-4deg) scale(1.04)", opacity: "1" },
-          "75%": { transform: "translateY(-1px) rotate(-7deg) scale(0.99)" },
-          "100%": { transform: "translateY(0) rotate(-6deg) scale(1)" },
+          "0%": { transform: "translateY(-20px) rotate(-12deg) scale(1.18)", opacity: "0" },
+          "60%": { transform: "translateY(2px) rotate(-3deg) scale(1.02)", opacity: "1" },
+          "100%": { transform: "translateY(0) rotate(-4deg) scale(1)", opacity: "1" },
         },
         hover: {
           "0%, 100%": { transform: "translateY(0px)" },
-          "50%": { transform: "translateY(-6px)" },
+          "50%": { transform: "translateY(-5px)" },
         },
       },
       animation: {
-        stamp: "stampDrop 0.6s cubic-bezier(0.34,1.56,0.64,1) forwards",
-        hover: "hover 2.4s ease-in-out infinite",
+        stamp: "stampDrop 0.45s cubic-bezier(0.22,1,0.36,1) forwards",
+        hover: "hover 2.2s ease-in-out infinite",
       },
     },
   },
   plugins: [],
-}
+};

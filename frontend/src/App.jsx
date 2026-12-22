@@ -1,43 +1,85 @@
-import { useState } from "react";
-import FileUploader from "./components/FileUploader";
-import VerificationMetrics from "./components/VerificationMetrics";
-import Dashboard from "./components/Dashboard";
-import SealMark from "./components/SealMark";
+import { useEffect, useState } from "react";
+import { useAuth } from "./auth/AuthContext";
+import LoginCard from "./components/LoginCard";
+import Sidebar from "./components/Sidebar";
+import Workbench from "./components/Workbench";
+import AnalyticsView from "./components/AnalyticsView";
+import HistoryView from "./components/HistoryView";
+import AdminView from "./components/AdminView";
+
+function Splash({ children }) {
+  return (
+    <div className="min-h-screen bg-surface flex items-center justify-center px-4 text-center">
+      <div className="text-sm text-ink-soft max-w-sm space-y-3">{children}</div>
+    </div>
+  );
+}
+
+const SIDEBAR_KEY = "certifyx.sidebar.collapsed";
+
+function initialCollapsed() {
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_KEY);
+    if (saved !== null) return saved === "1";
+  } catch {
+    /* storage unavailable */
+  }
+  return window.innerWidth < 768;
+}
 
 export default function App() {
-  const [results, setResults] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const { status, error, user, isAdmin, signOut } = useAuth();
+  const [view, setView] = useState("verify"); // verify | dashboard | history | admin
+  const [workbenchKey, setWorkbenchKey] = useState(0);
+  const [collapsed, setCollapsed] = useState(initialCollapsed);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
+    } catch {
+      /* storage unavailable */
+    }
+  }, [collapsed]);
+
+  if (status === "loading") return <Splash>Loading…</Splash>;
+  if (status === "signedOut") return <LoginCard />;
+  if (status === "error") {
+    return (
+      <Splash>
+        <p role="alert" className="text-seal">{error}</p>
+        <button type="button" onClick={signOut}
+          className="font-semibold text-accent hover:text-accent-hover cursor-pointer">
+          Sign out
+        </button>
+      </Splash>
+    );
+  }
+
+  // A role downgrade must not leave the Admin screen open.
+  const current = view === "admin" && !isAdmin ? "verify" : view;
+
+  const select = (id) => {
+    // Choosing "New Verification" while already on it starts a fresh run.
+    if (id === "verify" && current === "verify") setWorkbenchKey((k) => k + 1);
+    setView(id);
+  };
 
   return (
-    <div className="min-h-screen bg-paper text-ink font-body flex flex-col">
-      <header className="border-b-2 border-ink/80">
-        <div className="max-w-6xl mx-auto px-6 py-5 flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3">
-            <SealMark />
-            <div>
-              <h1 className="font-display text-2xl text-ink leading-none">CertifyX</h1>
-              <p className="text-xs text-ink-soft tracking-wide mt-0.5">Certificate Verification</p>
-            </div>
-          </div>
-          <p className="text-xs text-ink-soft text-right max-w-xs hidden sm:block">
-            Checks Tamil Nadu SSLC &amp; HSC certificates against the issuing board's record.
-          </p>
-        </div>
-      </header>
+    <div className="min-h-screen bg-canvas">
+      <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}
+        view={current} onSelect={select} user={user} isAdmin={isAdmin} onSignOut={signOut} />
 
-      <main className="max-w-6xl mx-auto px-6 py-10 grid grid-cols-1 lg:grid-cols-3 gap-8 flex-1 w-full">
-        <div className="lg:col-span-1 space-y-6">
-          <FileUploader setResults={setResults} setLoading={setLoading} />
-          {results && results.final_decision !== "ERROR" && <VerificationMetrics results={results} />}
-        </div>
-        <div className="lg:col-span-2">
-          <Dashboard results={results} loading={loading} />
-        </div>
-      </main>
-
-      <footer className="max-w-6xl mx-auto px-6 pb-10 text-xs text-ink-soft/70 w-full">
-        This tool cross-checks the QR code printed on the certificate against the issuing board's published record. It does not replace verification directly with the board.
-      </footer>
+      <div className={`transition-[padding] duration-200 ${collapsed ? "pl-16" : "pl-64"}`}>
+        {/* The workbench stays mounted so a running verification survives screen switches. */}
+        <div hidden={current !== "verify"}><Workbench key={workbenchKey} /></div>
+        {current !== "verify" && (
+          <main className="max-w-7xl mx-auto px-6 py-6">
+            {current === "dashboard" && <AnalyticsView active />}
+            {current === "history" && <HistoryView active />}
+            {current === "admin" && <AdminView active />}
+          </main>
+        )}
+      </div>
     </div>
   );
 }

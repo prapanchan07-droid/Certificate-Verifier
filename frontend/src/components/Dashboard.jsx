@@ -12,94 +12,218 @@ const CHECK_LABELS = {
 };
 
 const VERDICT_MESSAGES = {
-  GENUINE:    "This certificate matches the official record.",
+  GENUINE: "This certificate matches the official record.",
   SUSPICIOUS: "Some details don't match the official record.",
-  FAKE:       "This certificate doesn't match the official record.",
+  FAKE: "This certificate doesn't match the official record.",
   UNVERIFIED: "We couldn't reach the official record to verify this certificate.",
+};
+
+const VERDICT_BADGE_STYLES = {
+  GENUINE: "bg-emerald-50 border-emerald-200 text-emerald-800",
+  SUSPICIOUS: "bg-amber-50 border-amber-200 text-amber-800",
+  FAKE: "bg-red-50 border-red-200 text-red-700",
+  UNVERIFIED: "bg-amber-50 border-amber-200 text-amber-800",
 };
 
 function CheckMark({ ok }) {
   return ok ? (
     <svg width="15" height="15" viewBox="0 0 16 16"
-      className="text-registrar shrink-0" aria-hidden="true">
+      className="text-emerald-600 shrink-0" aria-hidden="true">
       <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="2"
         fill="none" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   ) : (
     <svg width="15" height="15" viewBox="0 0 16 16"
-      className="text-seal/60 shrink-0" aria-hidden="true">
+      className="text-red-500 shrink-0" aria-hidden="true">
       <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="2"
         fill="none" strokeLinecap="round" />
     </svg>
   );
 }
 
-function LoadingState() {
+function LoadingState({ phaseLabel, phaseSublabel }) {
   return (
-    <div className="bg-white/40 border border-paper-line rounded-sm h-[420px]
-      flex flex-col items-center justify-center gap-4"
-      role="status" aria-live="polite">
-      <div className="w-24 h-24 animate-hover">
-        <svg viewBox="0 0 200 200" className="w-full h-full" aria-hidden="true">
-          <circle cx="100" cy="100" r="86" fill="none" stroke="#1E2A44"
-            strokeWidth="3" strokeDasharray="2 6" opacity="0.4" />
-          <circle cx="100" cy="100" r="72" fill="none" stroke="#1E2A44"
-            strokeWidth="2" opacity="0.25" />
-        </svg>
+    <div
+      className="bg-surface border border-line rounded-lg h-[260px] flex flex-col items-center justify-center gap-3 text-center px-6"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="w-12 h-12 rounded-full border-2 border-line border-t-accent animate-spin" />
+      <div className="space-y-1">
+        <p className="text-sm font-semibold text-ink">{phaseLabel}</p>
+        {phaseSublabel && <p className="text-xs text-ink-soft">{phaseSublabel}</p>}
       </div>
-      <p className="font-mono text-xs tracking-widest text-ink-soft uppercase">
-        Checking against official records
-      </p>
     </div>
   );
 }
 
-function EmptyState() {
+function EmptyState({ cancelled }) {
   return (
-    <div className="bg-white/30 border border-dashed border-paper-line rounded-sm
-      h-[420px] flex flex-col items-center justify-center gap-3 text-center px-8">
-      <svg width="40" height="40" viewBox="0 0 24 24" fill="none"
-        className="text-ink-soft/50" aria-hidden="true">
+    <div className="bg-surface/60 border border-dashed border-line rounded-lg h-[260px] flex flex-col items-center justify-center gap-2.5 text-center px-8">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="none"
+        className="text-ink-muted" aria-hidden="true">
         <path d="M5 3h9l5 5v13a1 1 0 01-1 1H5a1 1 0 01-1-1V4a1 1 0 011-1z"
-          stroke="currentColor" strokeWidth="1.3" />
-        <path d="M14 3v5h5" stroke="currentColor" strokeWidth="1.3" />
+          stroke="currentColor" strokeWidth="1.4" />
+        <path d="M14 3v5h5" stroke="currentColor" strokeWidth="1.4" />
       </svg>
-      <p className="text-ink-soft text-sm max-w-[28ch]">
-        Upload a certificate on the left to start a check.
+      <p className="text-sm text-ink-soft max-w-[34ch]">
+        {cancelled
+          ? "Verification cancelled. Upload a certificate or click Verify Certificate to retry."
+          : "Upload an SSLC, HSC or NPTEL certificate on the left to view its verification report."}
       </p>
     </div>
   );
 }
 
-// Marksheet-style details card — shows official data when available,
-// falls back to OCR when QR not found or official record unreachable.
-function DetailsCard({ displayMetadata, checks, hasOfficialData }) {
+const NPTEL_CHECK_LABELS = {
+  roll_format: "Roll number has the NPTEL format",
+  roll_matches_session_year: "Roll number year matches the session",
+  session_is_valid: "Course session is a real NPTEL session",
+  score_ranges: "Assignment and exam scores are in range",
+  score_adds_up: "Scores add up to the consolidated score",
+  qr_matches_roll: "QR link names the same roll number",
+};
+
+const PORTAL_LABELS = {
+  roll_no_match: "Roll number",
+  candidate_name_match: "Candidate name",
+  course_title_match: "Course title",
+  total_marks_match: "Consolidated score",
+  institution_match: "Institution",
+};
+const PORTAL_FIELD = {
+  roll_no_match: "roll_no",
+  candidate_name_match: "candidate_name",
+  course_title_match: "course_title",
+  total_marks_match: "total_marks",
+  institution_match: "institution",
+};
+const SOURCE_LABELS = {
+  pdf_text: "Portal PDF (text)",
+  pdf_ocr: "Portal PDF (OCR)",
+  unavailable: "Not available",
+  blocked: "Blocked",
+};
+
+function Result({ value }) {
+  const tone = value === true ? "text-registrar" : value === false ? "text-seal" : "text-ink-muted";
+  return (
+    <span className={`font-semibold shrink-0 ${tone}`}>
+      {value === true ? "Match" : value === false ? "Differs" : "Not compared"}
+    </span>
+  );
+}
+
+function NptelChecks({ nptel }) {
+  const lookup = nptel.official_lookup;
+  const cmp = nptel.official_comparison;
+  const compared = cmp && (cmp.source === "pdf_text" || cmp.source === "pdf_ocr");
+  return (
+    <div className="bg-white border border-line rounded-lg p-5 space-y-4">
+      <div>
+        <h3 className="font-display text-sm font-semibold text-ink pb-2.5 mb-3 border-b border-line">
+          NPTEL consistency checks
+        </h3>
+        <ul className="space-y-1.5 text-xs">
+          {Object.entries(NPTEL_CHECK_LABELS).map(([key, label]) => {
+            const value = nptel.checks?.[key];
+            const tone = value === true ? "text-registrar" : value === false ? "text-seal" : "text-ink-muted";
+            const mark = value === true ? "Pass" : value === false ? "Fail" : "Not checked";
+            return (
+              <li key={key} className="flex justify-between gap-3">
+                <span className="text-ink-soft">{label}</span>
+                <span className={`font-semibold shrink-0 ${tone}`}>{mark}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div>
+        <div className="flex items-baseline justify-between gap-2 flex-wrap pb-2.5 mb-3 border-b border-line">
+          <h3 className="font-display text-sm font-semibold text-ink">NPTEL portal comparison</h3>
+          <span className="text-[11px] font-mono text-ink-soft">
+            {SOURCE_LABELS[cmp?.source] || "Not performed"}
+            {compared && ` · ${cmp.score}/100`}
+          </span>
+        </div>
+        {compared ? (
+          <ul className="space-y-1.5 text-xs">
+            {Object.entries(PORTAL_LABELS).map(([key, label]) => {
+              const value = cmp.checks?.[key];
+              const field = PORTAL_FIELD[key];
+              return (
+                <li key={key}>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-ink-soft">{label}</span>
+                    <Result value={value} />
+                  </div>
+                  {value === false && (
+                    <p className="text-[11px] font-mono text-seal mt-0.5 pl-1">
+                      Uploaded: {String(nptel.fields?.[field] ?? "—")} · Portal: {String(cmp.portal_fields?.[field] ?? "—")}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-xs text-ink-soft">
+            {lookup?.error || cmp?.error || "Portal comparison was not performed."}
+          </p>
+        )}
+        {compared && cmp.notes?.length > 0 && (
+          <p className="text-[11px] text-caution mt-2">
+            Some fields on your image read poorly (
+            {cmp.notes.map((note) => note.replace(/_ocr_noisy?/, "").replace(/_/g, " ")).join(", ")}
+            ). A sharper or tighter crop allows a full comparison.
+          </p>
+        )}
+        <p className="text-[11px] text-ink-muted mt-3 pt-2.5 border-t border-line">
+          Layout and tamper analysis are not available for NPTEL yet.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function DetailsCard({ displayMetadata, extractedMetadata, checks, hasOfficialData, nptel }) {
   const fromOfficial = displayMetadata?.source === "official_record";
+  const nf = nptel?.fields || {};
 
   const fields = [
-    { label: "Candidate",       key: "candidate_name", checkKey: "candidate_name_match" },
-    { label: "Roll number",     key: "roll_no",        checkKey: "roll_no_match" },
-    { label: "Register number", key: "reg_no",         checkKey: "reg_no_match" },
-    { label: "Total marks",     key: "total_marks",    checkKey: "total_marks_match" },
-    { label: "Institution",     key: "institution",    checkKey: "institution_match" },
-  ];
+    { label: "Candidate", key: "candidate_name", checkKey: "candidate_name_match" },
+    { label: "Roll number", key: "roll_no", checkKey: "roll_no_match" },
+    { label: "Register number", key: "reg_no", checkKey: "reg_no_match" },
+    { label: "Total marks", key: "total_marks", checkKey: "total_marks_match" },
+    { label: "Institution", key: "institution", checkKey: "institution_match" },
+  ].filter((f) => !(nptel && f.key === "reg_no"));
+  const nptelRows = nptel
+    ? [
+        ["Course", nf.course_title],
+        ["Session", nf.session],
+        ["Assignments / exam", nf.assignment_score != null && nf.exam_score != null
+          ? `${nf.assignment_score}/25 · ${nf.exam_score}/75` : null],
+        ["Credits recommended", nf.credits],
+      ]
+    : [];
 
   return (
-    <div className="bg-white/60 border border-paper-line rounded-sm p-6">
-      <div className="flex items-center justify-between pb-2 mb-3 border-b border-paper-line gap-2 flex-wrap">
-        <h3 className="font-display text-base text-ink">Printed details</h3>
+    <div className="bg-white border border-line rounded-lg p-5">
+      <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-line gap-2 flex-wrap">
+        <h3 className="font-display text-sm font-semibold text-ink">
+          Verified certificate details
+        </h3>
         {fromOfficial ? (
-          <span className="text-xs font-mono text-registrar bg-registrar/10
-            px-2 py-0.5 rounded-sm flex items-center gap-1">
+          <span className="select-none cursor-default text-[11px] font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
             <svg width="10" height="10" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M3 8.5l3 3 7-7" stroke="currentColor" strokeWidth="2.5"
-                strokeLinecap="round" strokeLinejoin="round"/>
+                strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             Official record
           </span>
         ) : (
-          <span className="text-xs font-mono text-caution bg-caution/10
-            px-2 py-0.5 rounded-sm">
+          <span className="select-none cursor-default text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
             OCR extracted
           </span>
         )}
@@ -107,25 +231,41 @@ function DetailsCard({ displayMetadata, checks, hasOfficialData }) {
 
       <div>
         {fields.map(({ label, key, checkKey }) => {
-          // Only show match/mismatch colour when we have official data to compare
           const matched = hasOfficialData
-            ? (checks[checkKey] === true ? true : checks[checkKey] === false ? false : undefined)
+            ? checks[checkKey] === true
+              ? true
+              : checks[checkKey] === false
+              ? false
+              : undefined
             : undefined;
+          const officialVal = displayMetadata?.[key];
+          const ocrVal = extractedMetadata?.[key];
+          const showOcrDiff =
+            hasOfficialData &&
+            matched === false &&
+            ocrVal &&
+            String(ocrVal) !== String(officialVal || "");
+
           return (
-            <LedgerRow
-              key={key}
-              label={label}
-              value={displayMetadata?.[key]}
-              matched={matched}
-            />
+            <div key={key}>
+              <LedgerRow label={label} value={officialVal} matched={matched} />
+              {showOcrDiff && (
+                <p className="text-[11px] font-mono text-red-700 -mt-0.5 mb-1.5 pl-1">
+                  OCR read: {ocrVal}
+                </p>
+              )}
+            </div>
           );
         })}
+        {nptelRows.map(([label, value]) => (
+          <LedgerRow key={label} label={label} value={value} matched={undefined} />
+        ))}
       </div>
 
       {!fromOfficial && (
-        <p className="text-xs text-ink-soft/60 mt-3 pt-2 border-t border-paper-line">
+        <p className="text-xs text-ink-muted mt-3 pt-2.5 border-t border-line">
           {displayMetadata
-            ? "QR code not found or official record unreachable — details extracted by OCR and may contain minor errors."
+            ? "Extracted via OCR (official record unavailable or QR absent)."
             : "No details could be extracted from this certificate."}
         </p>
       )}
@@ -133,12 +273,29 @@ function DetailsCard({ displayMetadata, checks, hasOfficialData }) {
   );
 }
 
-export default function Dashboard({ results, loading }) {
-  if (loading) return <LoadingState />;
-  if (!results) return <EmptyState />;
-
-  console.log("Results:", results);
-  console.log("Confidence Score:", results.confidence_score);
+export default function Dashboard({
+  results,
+  loading,
+  simulating = false,
+  cancelled = false,
+}) {
+  if (simulating) {
+    return (
+      <LoadingState
+        phaseLabel="Running simulated capture"
+        phaseSublabel="Optical & multispectral scan before live verification."
+      />
+    );
+  }
+  if (loading) {
+    return (
+      <LoadingState
+        phaseLabel="Verifying certificate"
+        phaseSublabel="Checking QR code, OCR fields, official board record, and AI models."
+      />
+    );
+  }
+  if (!results) return <EmptyState cancelled={cancelled} />;
 
   const {
     final_decision,
@@ -151,19 +308,60 @@ export default function Dashboard({ results, loading }) {
   } = results;
 
   if (final_decision === "ERROR") {
+    const errorMsg = extracted_metadata?.error || "";
+    const isServerError =
+      results.error_type === "SERVER_ERROR" ||
+      (results.http_status != null && results.http_status >= 500) ||
+      /server returned http 5\d\d|failed \(5\d\d\)|step [123] failed \(5\d\d\)|no verification payload|tesseract|ocr encode failed/i.test(
+        errorMsg
+      );
+    const isNetworkError =
+      !isServerError &&
+      (results.error_type === "NETWORK_ERROR" ||
+        /failed to fetch|networkerror|load failed|couldn't reach|unreachable/i.test(
+          errorMsg
+        ));
+
+    const stampVerdict = isServerError
+      ? "SERVER_ERROR"
+      : isNetworkError
+      ? "NETWORK_ERROR"
+      : "ERROR";
+
+    const heading = isServerError
+      ? "Server error"
+      : isNetworkError
+      ? "Verification server unreachable"
+      : "We couldn't read this file";
+
     return (
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-        className="bg-white/60 border border-paper-line rounded-sm p-8
-          flex flex-col items-center text-center gap-4">
-        <VerdictStamp verdict="ERROR" confidence={confidence_score} />
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        className="bg-white border border-line rounded-lg p-8 flex flex-col items-center text-center gap-4"
+      >
+        <VerdictStamp verdict={stampVerdict} confidence={confidence_score} />
         <div>
-          <h2 className="font-display text-lg text-ink mb-1">
-            We couldn't read this file
+          <h2 className="font-display text-lg font-semibold text-ink mb-1">
+            {heading}
           </h2>
           <p className="text-sm text-ink-soft max-w-md">
-            {extracted_metadata?.error ||
-              "Something went wrong while processing this certificate."}{" "}
-            Try a clearer photo, or upload it as a PDF.
+            {isServerError ? (
+              <>
+                {errorMsg || "The verification server encountered an internal error."}{" "}
+                Check backend logs and try again shortly.
+              </>
+            ) : isNetworkError ? (
+              <>
+                {errorMsg || "Couldn't reach the verification server."}{" "}
+                Ensure the backend is running and reachable, then retry.
+              </>
+            ) : (
+              <>
+                {errorMsg || "Something went wrong while processing this certificate."}{" "}
+                Try a clearer photo, or upload it as a PDF.
+              </>
+            )}
           </p>
         </div>
       </motion.div>
@@ -176,145 +374,135 @@ export default function Dashboard({ results, loading }) {
   const matchCount = Object.values(checks).filter(Boolean).length;
   const totalChecks = Object.keys(CHECK_LABELS).length;
   const verdictMessage = VERDICT_MESSAGES[final_decision] ?? "Result inconclusive.";
+  const verdictPillClass =
+    VERDICT_BADGE_STYLES[final_decision] ||
+    "bg-slate-100 border-line text-ink-soft";
 
-  // Use display_metadata (official > OCR) if available, fall back to extracted_metadata
   const shownData = display_metadata || {
     candidate_name: extracted_metadata?.candidate_name,
-    roll_no:        extracted_metadata?.roll_no,
-    reg_no:         extracted_metadata?.reg_no,
-    total_marks:    extracted_metadata?.total_marks,
-    institution:    extracted_metadata?.institution,
-    source:         "ocr_extraction",
+    roll_no: extracted_metadata?.roll_no,
+    reg_no: extracted_metadata?.reg_no,
+    total_marks: extracted_metadata?.total_marks,
+    institution: extracted_metadata?.institution,
+    source: "ocr_extraction",
   };
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}
-      className="space-y-6">
-
-      {/* Verdict band */}
-      <div className="bg-white/60 border border-paper-line rounded-sm p-6
-        flex items-center gap-6 flex-wrap">
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-5">
+      {/* 1. Primary Verdict Card + PDF Download */}
+      <div className="bg-white border border-line rounded-lg p-6 flex items-center gap-6 flex-wrap shadow-xs">
         <VerdictStamp verdict={final_decision} confidence={confidence_score} />
-        <div className="flex-1 min-w-[180px]">
-          <p className="text-xs uppercase tracking-widest text-ink-soft mb-1">Result</p>
-          <p className="font-display text-2xl text-ink mb-2">{verdictMessage}</p>
-          <p className="text-sm text-ink-soft">
-            Confidence:{" "}
-            <span className="font-mono text-ink">{confidence_score}%</span>
+        <div className="flex-1 min-w-[210px] space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span
+                className={`select-none cursor-default text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${verdictPillClass}`}
+              >
+                {final_decision}
+              </span>
+              {results.doc_type_used && (
+                <span className="select-none cursor-default text-[11px] font-mono px-2 py-0.5 rounded-full border border-line bg-surface text-ink-soft">
+                  {results.doc_type_used}
+                </span>
+              )}
+            </div>
+            <ReportDownloader results={results} compact />
+          </div>
+
+          <p className="font-display text-xl font-semibold text-ink leading-snug">
+            {verdictMessage}
           </p>
-          {/* ML explanation if available */}
-          {ml_verification?.explanation && (
-            <p className="text-sm text-ink-soft mt-2 pt-2 border-t border-paper-line">
-              {ml_verification.explanation}
+
+          <div className="flex items-baseline gap-4 flex-wrap text-xs text-ink-soft">
+            <span>
+              Confidence:{" "}
+              <span className="font-mono text-ink font-semibold">
+                {confidence_score}%
+              </span>
+            </span>
+            {(results.decision_reason || ml_verification?.explanation) && (
+              <span>{results.decision_reason || ml_verification?.explanation}</span>
+            )}
+          </div>
+
+          {ml_verification?.override_applied && (
+            <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-3 py-1.5">
+              {ml_verification.override_applied}
             </p>
           )}
         </div>
       </div>
 
-      {/* Official record checks */}
-      <div className="bg-white/60 border border-paper-line rounded-sm p-6">
-        <div className="flex items-baseline justify-between mb-4 gap-4 flex-wrap">
-          <h3 className="font-display text-lg text-ink">
-            Checked against the issuing board
-          </h3>
-          {hasOfficialData && (
-            <span className="text-xs font-mono text-ink-soft">
-              {matchCount} of {totalChecks} match
-            </span>
-          )}
-        </div>
-
-        {hasOfficialData ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2">
-            {Object.entries(CHECK_LABELS).map(([key, label]) => (
-              <div key={key} className="flex items-center gap-2 text-sm">
-                <CheckMark ok={Boolean(checks[key])} />
-                <span className="text-ink">{label}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-ink-soft">
-            {officialStatus === "UNAVAILABLE"
-              ? "We found a QR code, but couldn't reach the issuing board's record to compare it."
-              : qr_verification?.data
-              ? "We found a QR code, but the official record check was skipped."
-              : "No QR code was found on this certificate, so we couldn't check it against the issuing board's record."}
-          </p>
-        )}
-      </div>
-
-      {/* Details + QR */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-
-        {/* Marksheet details card */}
+      {/* 2. Verified Certificate Details + Board Check & QR */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <DetailsCard
           displayMetadata={shownData}
+          extractedMetadata={extracted_metadata}
           checks={checks}
           hasOfficialData={hasOfficialData}
+          nptel={results.nptel_verification}
         />
 
-        {/* QR card */}
-        <div className="bg-white/60 border border-paper-line rounded-sm p-6">
-          <h3 className="font-display text-base text-ink border-b border-paper-line pb-2 mb-3">
-            QR code
-          </h3>
-          {qr_verification?.status === "SCANNED" ? (
-            <div className="space-y-2">
-              <LedgerRow label="Domain" value={qr_verification.domain} />
-              <LedgerRow label="Secure (HTTPS)"
-                value={qr_verification.is_secure ? "Yes" : "No"} />
-              <LedgerRow label="Recognised official domain"
-                value={qr_verification.domain_authenticity ? "Yes" : "No"} />
-              <p className="text-xs text-ink-soft/70 break-all font-mono mt-3
-                bg-paper border border-paper-line rounded-sm p-2">
-                {qr_verification.data}
-              </p>
+        <div className="space-y-5">
+          {results.nptel_verification && <NptelChecks nptel={results.nptel_verification} />}
+          {!results.nptel_verification && (
+          <div className="bg-white border border-line rounded-lg p-5">
+            <div className="flex items-baseline justify-between mb-3 gap-2 flex-wrap border-b border-line pb-2.5">
+              <h3 className="font-display text-sm font-semibold text-ink">
+                Issuing board check
+              </h3>
+              {hasOfficialData && (
+                <span className="select-none cursor-default text-[11px] font-mono text-ink-soft">
+                  {matchCount}/{totalChecks} match ({official_verification?.score ?? 0}/100)
+                </span>
+              )}
             </div>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-sm text-ink-soft">
-                No QR code was found on this certificate.
-              </p>
-              <p className="text-xs text-caution bg-caution/10 rounded-sm px-3 py-2">
-                Without a QR code the details shown are extracted by OCR and
-                cannot be cross-checked against the issuing board's record.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
 
-      {/* ML feature breakdown — shown when available */}
-      {ml_verification?.top_factors?.length > 0 && (
-        <div className="bg-white/60 border border-paper-line rounded-sm p-6">
-          <h3 className="font-display text-base text-ink border-b border-paper-line pb-2 mb-4">
-            AI model — top decision factors
-          </h3>
-          <div className="space-y-3">
-            {ml_verification.top_factors.slice(0, 6).map((f) => (
-              <div key={f.feature}>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className="text-ink-soft font-mono">
-                    {f.feature.replace(/_/g, " ")}
-                  </span>
-                  <span className="text-ink font-mono">
-                    value {f.value} · weight {f.importance}
-                  </span>
-                </div>
-                <div className="h-1 bg-paper-line/50 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-steel transition-all duration-700"
-                    style={{ width: `${Math.round(f.importance * 100 * 5)}%` }}
-                  />
-                </div>
+            {hasOfficialData ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+                {Object.entries(CHECK_LABELS).map(([key, label]) => (
+                  <div key={key} className="flex items-center gap-2 text-xs">
+                    <CheckMark ok={Boolean(checks[key])} />
+                    <span className="text-ink">{label}</span>
+                  </div>
+                ))}
               </div>
-            ))}
+            ) : (
+              <p className="text-xs text-ink-soft">
+                {officialStatus === "UNAVAILABLE"
+                  ? "QR found, but the issuing board's record could not be reached."
+                  : qr_verification?.data
+                  ? "QR found, but the official record check was skipped."
+                  : "No QR code found — board cross-check unavailable."}
+              </p>
+            )}
+          </div>
+          )}
+
+          <div className="bg-white border border-line rounded-lg p-5">
+            <h3 className="font-display text-sm font-semibold text-ink border-b border-line pb-2.5 mb-3">
+              QR code
+            </h3>
+            {qr_verification?.status === "SCANNED" ? (
+              <div className="space-y-1.5">
+                <LedgerRow label="Domain" value={qr_verification.domain} />
+                <LedgerRow label="HTTPS" value={qr_verification.is_secure ? "Yes" : "No"} />
+                <LedgerRow
+                  label="Official domain"
+                  value={qr_verification.domain_authenticity ? "Yes" : "No"}
+                />
+                <p className="text-[11px] text-ink-muted break-all font-mono mt-2 bg-surface border border-line rounded-md p-2">
+                  {qr_verification.data}
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-ink-soft">
+                No QR code detected on this certificate.
+              </p>
+            )}
           </div>
         </div>
-      )}
-
-      <ReportDownloader results={results} />
+      </div>
     </motion.div>
   );
 }

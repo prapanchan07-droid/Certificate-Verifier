@@ -231,14 +231,23 @@ class BaseVerificationService(ABC):
             # database plus an authentic QR domain is a stronger, more
             # reliable signal than the CV-based tamper score, which can
             # misfire on genuine documents (angle/lighting/compression).
-            if comparison and comparison["score"] == 100 and qr_authentic:
+            if (
+                comparison
+                and comparison["score"] == 100
+                and qr_authentic
+                and qr_results.get("is_secure", False)
+            ):
                 if final_verdict in ("FAKE", "SUSPICIOUS"):
                     final_verdict = "GENUINE"
-                confidence = max(confidence, 90)
-                ml_block["override_applied"] = (
-                    "Official record fully matched — verdict adjusted "
-                    "from model output to reflect this."
-                )
+                    confidence = max(confidence, 90)
+                    ml_block["override_applied"] = (
+                        "Official record fully matched with a secure authentic QR; "
+                        "the model verdict was adjusted to GENUINE."
+                    )
+                else:
+                    ml_block.pop("override_applied", None)
+            else:
+                ml_block.pop("override_applied", None)
 
             # Explanation generated from the FINAL (possibly overridden)
             # verdict/confidence, so the text never contradicts the number

@@ -321,6 +321,54 @@ class OCREngine:
             traceback.print_exc()
             return self._empty(error=str(e))
 
+    def read_text(self, img: np.ndarray, psm: int = 6, region=None,
+                  light_on_dark: bool = False) -> str:
+        """Plain English OCR for document types without a dedicated parser
+        (NPTEL). `region` = (top, bottom) as fractions of the height; the crop
+        is upscaled, and inverted when `light_on_dark` and it is mostly dark
+        (white text on a coloured band). Case is preserved."""
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+        if region:
+            h = gray.shape[0]
+            gray = gray[int(h * region[0]):int(h * region[1]), :]
+        else:
+            gray = cv2.cvtColor(self._normalize_size(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)),
+                                cv2.COLOR_BGR2GRAY)
+        if gray.size == 0:
+            return ""
+        if region:
+            target_w = 2400
+            if gray.shape[1] != target_w:
+                scale = target_w / gray.shape[1]
+                gray = cv2.resize(gray, None, fx=scale, fy=scale,
+                                  interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC)
+        if light_on_dark and gray.mean() < 127:
+            gray = cv2.bitwise_not(gray)
+        gray = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
+        return pytesseract.image_to_string(gray, lang="eng", config=f"--psm {psm}")
+
+    def locate_words(self, gray: np.ndarray, prefixes) -> dict:
+        """{prefix: (top, height)} of the first word starting with each prefix
+        (case-insensitive), in `gray` pixel coordinates. Missing = absent."""
+        found = {}
+        try:
+            data = pytesseract.image_to_data(gray, lang="eng", config="--psm 6",
+                                             output_type=Output.DICT)
+        except Exception as e:
+            print("locate_words failed:", type(e).__name__)
+            return found
+        for word, top, height in zip(data["text"], data["top"], data["height"]):
+            w = word.strip().lower()
+            for prefix in prefixes:
+                if prefix not in found and w.startswith(prefix):
+                    found[prefix] = (int(top), int(height))
+        return found
+
+    def read_crop(self, gray: np.ndarray, psm: int) -> str:
+        """OCR one already-cropped grayscale region with a white margin; case kept."""
+        crop = cv2.copyMakeBorder(gray, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+        return pytesseract.image_to_string(crop, lang="eng", config=f"--psm {psm}")
+
     @staticmethod
     def _empty(error: str = None) -> dict:
         return {

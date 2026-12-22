@@ -7,8 +7,17 @@ Render free-tier deploy — you're already CPU-bound with the SRCNN in
 ai_engine.py), and transfer learning means you only need to fit a small
 head + fine-tune the last block, which works with a few hundred images.
 
+CHANGES vs original:
+- Added real data augmentation (rotation + color jitter) so the model
+  generalizes better to splice/misalignment/font-mismatch variations
+  instead of memorizing the synthetic training set.
+- Val transform kept clean (no augmentation) so validation accuracy
+  reflects real performance, not augmented-image performance.
+- Default epochs bumped 12 -> 25 since loss was still decreasing at
+  epoch 12 in the last run (hadn't converged yet).
+
 Usage:
-    python train_cnn.py --data ./dataset --epochs 12 --out cnn_tamper_model.pt
+    python train_cnn.py --data ./dataset --epochs 25 --out cnn_tamper_model.pt
 
 Requires: torch, torchvision  (pip install torch torchvision --break-system-packages)
 """
@@ -38,19 +47,44 @@ def main(data_dir: str, epochs: int, batch_size: int, out_path: str):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print("Device:", device)
 
+    # Augmented transform for training: mild rotation + brightness/contrast
+    # jitter helps the model generalize instead of memorizing the exact
+    # synthetic renders. Kept subtle since certs are structured documents,
+    # not natural photos -- too much distortion would hurt more than help.
     train_tf = transforms.Compose([
         transforms.Resize((224, 224)),
         transforms.RandomHorizontalFlip(0.0),  # certs aren't flip-invariant, keep off
+        transforms.RandomRotation(3),
+        transforms.ColorJitter(brightness=0.15, contrast=0.15),
         transforms.ToTensor(),
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ])
 
-    full_ds = datasets.ImageFolder(data_dir, transform=train_tf)
-    print("Classes:", full_ds.classes)  # expect ['genuine', 'tampered'] -> [0, 1]
+    # Validation transform stays clean (no augmentation) so val_acc reflects
+    # true performance on unaltered images, not augmented ones.
+    val_tf = transforms.Compose([
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+    ])
 
-    n_val = max(1, int(0.15 * len(full_ds)))
-    n_train = len(full_ds) - n_val
-    train_ds, val_ds = random_split(full_ds, [n_train, n_val])
+    # Build the full dataset twice with different transforms, then split
+    # by indices so train/val share the same underlying files but use the
+    # correct transform for each.
+    full_ds_train = datasets.ImageFolder(data_dir, transform=train_tf)
+    full_ds_val = datasets.ImageFolder(data_dir, transform=val_tf)
+    print("Classes:", full_ds_train.classes)  # expect ['genuine', 'tampered'] -> [0, 1]
+
+    n_val = max(1, int(0.15 * len(full_ds_train)))
+    n_train = len(full_ds_train) - n_val
+
+    generator = torch.Generator().manual_seed(42)
+    train_indices, val_indices = random_split(
+        range(len(full_ds_train)), [n_train, n_val], generator=generator
+    )
+
+    train_ds = torch.utils.data.Subset(full_ds_train, train_indices.indices)
+    val_ds = torch.utils.data.Subset(full_ds_val, val_indices.indices)
 
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
     val_loader = DataLoader(val_ds, batch_size=batch_size)
@@ -89,7 +123,7 @@ def main(data_dir: str, epochs: int, batch_size: int, out_path: str):
             best_acc = val_acc
             torch.save({
                 "state_dict": model.state_dict(),
-                "classes": full_ds.classes,
+                "classes": full_ds_train.classes,
             }, out_path)
 
     print(f"Best val_acc={best_acc:.3f}  saved to {out_path}")
@@ -98,7 +132,7 @@ def main(data_dir: str, epochs: int, batch_size: int, out_path: str):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="Dataset folder with genuine/ and tampered/ subfolders")
-    ap.add_argument("--epochs", type=int, default=12)
+    ap.add_argument("--epochs", type=int, default=25)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--out", default="cnn_tamper_model.pt")
     args = ap.parse_args()

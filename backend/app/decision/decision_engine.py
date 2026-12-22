@@ -18,6 +18,7 @@ class DecisionEngine:
         tamper_score: float,
         cnn_probability: float,
         rf_result: Dict[str, Any],
+        official_unavailable: bool = False,
     ) -> Dict[str, Any]:
 
         explanation = []
@@ -28,6 +29,11 @@ class DecisionEngine:
         )
 
         comparison_score = comparison.get("score", 0) if comparison else 0
+        official_match = (
+            not official_unavailable
+            and qr_verified
+            and comparison_score == 100
+        )
 
         rf_confidence = rf_result.get("confidence", 0.5)
 
@@ -87,7 +93,7 @@ class DecisionEngine:
         # AI Engine
         # -------------------------------
 
-        if not (qr_verified and comparison_score == 100):
+        if not official_match:
 
             if ai_score >= 0.70:
                 explanation.append(
@@ -117,7 +123,12 @@ class DecisionEngine:
         # FINAL DECISION
         # ============================================================
 
-        if qr_verified and comparison_score == 100:
+        if official_unavailable:
+            decision = "UNVERIFIED"
+            confidence = 0
+            risk = "MEDIUM"
+
+        elif official_match:
 
             decision = "GENUINE"
             confidence = 99
@@ -128,12 +139,6 @@ class DecisionEngine:
             decision = "FAKE"
             confidence = int(cnn_probability * 100)
             risk = "HIGH"
-
-        elif ai_score >= 0.70 and tamper_score <= 0.30:
-
-            decision = "GENUINE"
-            confidence = int(ai_score * 100)
-            risk = "LOW"
 
         elif rf_confidence > 0.70:
 
@@ -151,7 +156,14 @@ class DecisionEngine:
         # Decision Summary
         # -------------------------------
 
-        if decision == "GENUINE":
+        if decision == "UNVERIFIED":
+
+            reason = (
+                "Official verification is unavailable, so authenticity "
+                "cannot be confirmed."
+            )
+
+        elif decision == "GENUINE":
 
             reason = (
                 "Certificate verified successfully using government QR, "
@@ -187,6 +199,10 @@ class DecisionEngine:
             "details": {
 
                 "qr_verified": qr_verified,
+
+                "official_match": official_match,
+
+                "official_unavailable": official_unavailable,
 
                 "comparison_score": comparison_score,
 
