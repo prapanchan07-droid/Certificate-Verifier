@@ -69,14 +69,127 @@ function EmptyState({ cancelled }) {
       <p className="text-sm text-ink-soft max-w-[34ch]">
         {cancelled
           ? "Verification cancelled. Upload a certificate or click Verify Certificate to retry."
-          : "Upload an SSLC or HSC certificate on the left to view its verification report."}
+          : "Upload an SSLC, HSC or NPTEL certificate on the left to view its verification report."}
       </p>
     </div>
   );
 }
 
-function DetailsCard({ displayMetadata, extractedMetadata, checks, hasOfficialData }) {
+const NPTEL_CHECK_LABELS = {
+  roll_format: "Roll number has the NPTEL format",
+  roll_matches_session_year: "Roll number year matches the session",
+  session_is_valid: "Course session is a real NPTEL session",
+  score_ranges: "Assignment and exam scores are in range",
+  score_adds_up: "Scores add up to the consolidated score",
+  qr_matches_roll: "QR link names the same roll number",
+};
+
+const PORTAL_LABELS = {
+  roll_no_match: "Roll number",
+  candidate_name_match: "Candidate name",
+  course_title_match: "Course title",
+  total_marks_match: "Consolidated score",
+  institution_match: "Institution",
+};
+const PORTAL_FIELD = {
+  roll_no_match: "roll_no",
+  candidate_name_match: "candidate_name",
+  course_title_match: "course_title",
+  total_marks_match: "total_marks",
+  institution_match: "institution",
+};
+const SOURCE_LABELS = {
+  pdf_text: "Portal PDF (text)",
+  pdf_ocr: "Portal PDF (OCR)",
+  unavailable: "Not available",
+  blocked: "Blocked",
+};
+
+function Result({ value }) {
+  const tone = value === true ? "text-registrar" : value === false ? "text-seal" : "text-ink-muted";
+  return (
+    <span className={`font-semibold shrink-0 ${tone}`}>
+      {value === true ? "Match" : value === false ? "Differs" : "Not compared"}
+    </span>
+  );
+}
+
+function NptelChecks({ nptel }) {
+  const lookup = nptel.official_lookup;
+  const cmp = nptel.official_comparison;
+  const compared = cmp && (cmp.source === "pdf_text" || cmp.source === "pdf_ocr");
+  return (
+    <div className="bg-white border border-line rounded-lg p-5 space-y-4">
+      <div>
+        <h3 className="font-display text-sm font-semibold text-ink pb-2.5 mb-3 border-b border-line">
+          NPTEL consistency checks
+        </h3>
+        <ul className="space-y-1.5 text-xs">
+          {Object.entries(NPTEL_CHECK_LABELS).map(([key, label]) => {
+            const value = nptel.checks?.[key];
+            const tone = value === true ? "text-registrar" : value === false ? "text-seal" : "text-ink-muted";
+            const mark = value === true ? "Pass" : value === false ? "Fail" : "Not checked";
+            return (
+              <li key={key} className="flex justify-between gap-3">
+                <span className="text-ink-soft">{label}</span>
+                <span className={`font-semibold shrink-0 ${tone}`}>{mark}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div>
+        <div className="flex items-baseline justify-between gap-2 flex-wrap pb-2.5 mb-3 border-b border-line">
+          <h3 className="font-display text-sm font-semibold text-ink">NPTEL portal comparison</h3>
+          <span className="text-[11px] font-mono text-ink-soft">
+            {SOURCE_LABELS[cmp?.source] || "Not performed"}
+            {compared && ` · ${cmp.score}/100`}
+          </span>
+        </div>
+        {compared ? (
+          <ul className="space-y-1.5 text-xs">
+            {Object.entries(PORTAL_LABELS).map(([key, label]) => {
+              const value = cmp.checks?.[key];
+              const field = PORTAL_FIELD[key];
+              return (
+                <li key={key}>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-ink-soft">{label}</span>
+                    <Result value={value} />
+                  </div>
+                  {value === false && (
+                    <p className="text-[11px] font-mono text-seal mt-0.5 pl-1">
+                      Uploaded: {String(nptel.fields?.[field] ?? "—")} · Portal: {String(cmp.portal_fields?.[field] ?? "—")}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="text-xs text-ink-soft">
+            {lookup?.error || cmp?.error || "Portal comparison was not performed."}
+          </p>
+        )}
+        {compared && cmp.notes?.length > 0 && (
+          <p className="text-[11px] text-caution mt-2">
+            Some fields on your image read poorly (
+            {cmp.notes.map((note) => note.replace(/_ocr_noisy?/, "").replace(/_/g, " ")).join(", ")}
+            ). A sharper or tighter crop allows a full comparison.
+          </p>
+        )}
+        <p className="text-[11px] text-ink-muted mt-3 pt-2.5 border-t border-line">
+          Layout and tamper analysis are not available for NPTEL yet.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function DetailsCard({ displayMetadata, extractedMetadata, checks, hasOfficialData, nptel }) {
   const fromOfficial = displayMetadata?.source === "official_record";
+  const nf = nptel?.fields || {};
 
   const fields = [
     { label: "Candidate", key: "candidate_name", checkKey: "candidate_name_match" },
@@ -84,7 +197,16 @@ function DetailsCard({ displayMetadata, extractedMetadata, checks, hasOfficialDa
     { label: "Register number", key: "reg_no", checkKey: "reg_no_match" },
     { label: "Total marks", key: "total_marks", checkKey: "total_marks_match" },
     { label: "Institution", key: "institution", checkKey: "institution_match" },
-  ];
+  ].filter((f) => !(nptel && f.key === "reg_no"));
+  const nptelRows = nptel
+    ? [
+        ["Course", nf.course_title],
+        ["Session", nf.session],
+        ["Assignments / exam", nf.assignment_score != null && nf.exam_score != null
+          ? `${nf.assignment_score}/25 · ${nf.exam_score}/75` : null],
+        ["Credits recommended", nf.credits],
+      ]
+    : [];
 
   return (
     <div className="bg-white border border-line rounded-lg p-5">
@@ -135,6 +257,9 @@ function DetailsCard({ displayMetadata, extractedMetadata, checks, hasOfficialDa
             </div>
           );
         })}
+        {nptelRows.map(([label, value]) => (
+          <LedgerRow key={label} label={label} value={value} matched={undefined} />
+        ))}
       </div>
 
       {!fromOfficial && (
@@ -315,9 +440,12 @@ export default function Dashboard({
           extractedMetadata={extracted_metadata}
           checks={checks}
           hasOfficialData={hasOfficialData}
+          nptel={results.nptel_verification}
         />
 
         <div className="space-y-5">
+          {results.nptel_verification && <NptelChecks nptel={results.nptel_verification} />}
+          {!results.nptel_verification && (
           <div className="bg-white border border-line rounded-lg p-5">
             <div className="flex items-baseline justify-between mb-3 gap-2 flex-wrap border-b border-line pb-2.5">
               <h3 className="font-display text-sm font-semibold text-ink">
@@ -349,6 +477,7 @@ export default function Dashboard({
               </p>
             )}
           </div>
+          )}
 
           <div className="bg-white border border-line rounded-lg p-5">
             <h3 className="font-display text-sm font-semibold text-ink border-b border-line pb-2.5 mb-3">
